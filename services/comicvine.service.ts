@@ -18,7 +18,7 @@ export default class ComicVineService extends Service {
 			mixins: [SettingsMixin],
 			actions: {
 				testConnection: {
-					rest: "POST /testConnection",
+					visibility: "public",
 					params: { apiKey: { type: "string", optional: true } },
 					handler: async (
 						ctx: Context<{ apiKey?: string }>

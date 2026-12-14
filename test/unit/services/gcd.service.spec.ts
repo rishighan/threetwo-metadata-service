@@ -568,6 +568,14 @@ describe("Test 'gcd' service", () => {
 			await b.stop();
 		});
 
+		it("keeps testConnection off the public gateway", async () => {
+			const b = new ServiceBroker({ logger: false });
+			const svc: any = b.createService(GCDService);
+			const a = svc.schema.actions.testConnection;
+			expect(a.visibility).toBe("public");
+			expect(a.rest).toBeUndefined();
+		});
+
 		describe("v1.gcd.testConnection", () => {
 			it("returns ok when the series table is readable", async () => {
 				mockedFs.existsSync.mockReturnValue(true);

@@ -24,6 +24,12 @@ describe("Test 'comicvine' service settings integration", () => {
 		mockedAxios.request.mockResolvedValue({ data: { results: [] } } as any);
 	});
 
+	it("keeps testConnection off the public gateway", () => {
+		const a = service.schema.actions.testConnection;
+		expect(a.visibility).toBe("public");
+		expect(a.rest).toBeUndefined();
+	});
+
 	it("uses the key from cfg and picks up a changed key on the next request", async () => {
 		getMock.mockResolvedValue("KEY1");
 		await broker.call("comicvine.search", { query: "x" });

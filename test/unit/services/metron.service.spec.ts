@@ -37,6 +37,12 @@ describe("Test 'metron' service", () => {
 		process.env = originalEnv;
 	});
 
+	it("keeps testConnection off the public gateway", () => {
+		const a = service.schema.actions.testConnection;
+		expect(a.visibility).toBe("public");
+		expect(a.rest).toBeUndefined();
+	});
+
 	// ============================================
 	// Health Check Tests
 	// ============================================

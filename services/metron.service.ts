@@ -140,7 +140,7 @@ export default class MetronService extends Service {
 				 * @action v1.metron.testConnection
 				 */
 				testConnection: {
-					rest: "POST /testConnection",
+					visibility: "public",
 					params: {
 						username: { type: "string", optional: true },
 						password: { type: "string", optional: true },

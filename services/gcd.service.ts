@@ -110,7 +110,7 @@ export default class GCDService extends Service {
 				 * @action v1.gcd.testConnection
 				 */
 				testConnection: {
-					rest: "POST /testConnection",
+					visibility: "public",
 					params: { databasePath: { type: "string", optional: true } },
 					handler: async (
 						ctx: Context<{ databasePath?: string }>
