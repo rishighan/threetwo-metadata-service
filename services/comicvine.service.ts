@@ -5,17 +5,56 @@ import axios from "axios";
 import { isNil } from "lodash";
 import { matchScorer, rankVolumes } from "../utils/searchmatchscorer.utils";
 import { getWeeklyPullList } from "../utils/scraping.utils";
+import SettingsMixin from "../mixins/settings.mixin";
 const { calculateLimitAndOffset, paginate } = require("paginate-info");
 const { MoleculerError } = require("moleculer").Errors;
 
 const CV_BASE_URL = "https://comicvine.gamespot.com/api/";
-console.log("ComicVine API Key: ", process.env.COMICVINE_API_KEY);
 export default class ComicVineService extends Service {
 	public constructor(public broker: ServiceBroker) {
 		super(broker);
 		this.parseServiceSchema({
 			name: "comicvine",
+			mixins: [SettingsMixin],
 			actions: {
+				testConnection: {
+					rest: "POST /testConnection",
+					params: { apiKey: { type: "string", optional: true } },
+					handler: async (
+						ctx: Context<{ apiKey?: string }>
+					): Promise<{ ok: boolean; message: string }> => {
+						const key =
+							ctx.params.apiKey ||
+							(await (this as any).cfg.get(
+								"sources.comicvine.apiKey"
+							));
+						if (!key) {
+							return { ok: false, message: "no API key" };
+						}
+						try {
+							const response = await axios.get(
+								`${CV_BASE_URL}types/?api_key=${key}&format=json&limit=1`,
+								{
+									headers: {
+										"Accept": "application/json",
+										"User-Agent": "ThreeTwo",
+									},
+								}
+							);
+							const { data } = response;
+							if (data && data.status_code === 1) {
+								return { ok: true, message: "OK" };
+							}
+							return {
+								ok: false,
+								message: String(data?.error ?? "unknown error"),
+							};
+						} catch (err: unknown) {
+							// never echo the error text: it may contain the request URL (and key)
+							return { ok: false, message: "request failed" };
+						}
+					},
+				},
 				search: {
 					rest: "/search",
 					params: {},
@@ -35,7 +74,7 @@ export default class ComicVineService extends Service {
 								CV_BASE_URL +
 								"search" +
 								"?api_key=" +
-								process.env.COMICVINE_API_KEY,
+								(await (this as any).cfg.get("sources.comicvine.apiKey")),
 							params: ctx.params,
 							headers: { Accept: "application/json" },
 						});
@@ -57,7 +96,7 @@ export default class ComicVineService extends Service {
 							url:
 								volumeURI +
 								"?api_key=" +
-								process.env.COMICVINE_API_KEY,
+								(await (this as any).cfg.get("sources.comicvine.apiKey")),
 							params: {
 								format: "json",
 								// eslint-disable-next-line camelcase
@@ -89,7 +128,7 @@ export default class ComicVineService extends Service {
 								CV_BASE_URL +
 								"issues" +
 								"?api_key=" +
-								process.env.COMICVINE_API_KEY,
+								(await (this as any).cfg.get("sources.comicvine.apiKey")),
 							params: {
 								resources: "issues",
 								limit: "100",
@@ -154,12 +193,6 @@ export default class ComicVineService extends Service {
 					) => {
 						const { resources, filter, fieldList } = ctx.params;
 						console.log(JSON.stringify(ctx.params, null, 2));
-						console.log(
-							CV_BASE_URL +
-								`${resources}` +
-								"?api_key=" +
-								process.env.COMICVINE_API_KEY
-						);
 						// 2. Query CV and get metadata for them
 						const response = await axios({
 							method: "GET",
@@ -167,7 +200,7 @@ export default class ComicVineService extends Service {
 								CV_BASE_URL +
 								`${resources}` +
 								"?api_key=" +
-								process.env.COMICVINE_API_KEY,
+								(await (this as any).cfg.get("sources.comicvine.apiKey")),
 							params: {
 								resources: `${resources}`,
 								limit: "100",
@@ -316,7 +349,7 @@ export default class ComicVineService extends Service {
 									CV_BASE_URL +
 									"issues" +
 									"?api_key=" +
-									process.env.COMICVINE_API_KEY,
+									(await (this as any).cfg.get("sources.comicvine.apiKey")),
 								params: {
 									resources: "issues",
 									limit: "100",
@@ -528,7 +561,7 @@ export default class ComicVineService extends Service {
 								url:
 									volumeUrl +
 									"?api_key=" +
-									process.env.COMICVINE_API_KEY,
+									(await (this as any).cfg.get("sources.comicvine.apiKey")),
 								method: "GET",
 								params: {
 									limit: "100",
@@ -546,7 +579,7 @@ export default class ComicVineService extends Service {
 								const issuePromises =
 									volumeData.results.issues.map(
 										async (issue: any) => {
-											const issueUrl = `${CV_BASE_URL}issue/4000-${issue.id}/?api_key=${process.env.COMICVINE_API_KEY}` +
+											const issueUrl = `${CV_BASE_URL}issue/4000-${issue.id}/?api_key=${(await (this as any).cfg.get("sources.comicvine.apiKey"))}` +
 												"&format=json&field_list=story_arc_credits,description,image";
 											try {
 												const issueResponse =
@@ -637,12 +670,12 @@ export default class ComicVineService extends Service {
 					rest: "POST /getIssuesForVolume",
 					async handler(ctx: Context<{ volumeId: number }>) {
 						const { volumeId } = ctx.params;
-						const issuesUrl = `${CV_BASE_URL}issues/?api_key=${process.env.COMICVINE_API_KEY}`;
+						const issuesUrl = `${CV_BASE_URL}issues/?api_key=${(await (this as any).cfg.get("sources.comicvine.apiKey"))}`;
 						try {
 							const response = await axios.get(issuesUrl, {
 								params: {
 									// eslint-disable-next-line camelcase
-									api_key: process.env.COMICVINE_API_KEY,
+									api_key: (await (this as any).cfg.get("sources.comicvine.apiKey")),
 									filter: `volume:${volumeId}`,
 									format: "json",
 									// eslint-disable-next-line camelcase
@@ -695,7 +728,7 @@ export default class ComicVineService extends Service {
 							CV_BASE_URL +
 							"search" +
 							"?api_key=" +
-							process.env.COMICVINE_API_KEY,
+							(await (this as any).cfg.get("sources.comicvine.apiKey")),
 						params: {
 							format,
 							query,
