@@ -2,6 +2,7 @@
 
 import { Service, ServiceBroker, Context, Errors } from "moleculer";
 import axios, { AxiosResponse, AxiosError } from "axios";
+import SettingsMixin from "../mixins/settings.mixin";
 import {
 	MetronSeriesDetail,
 	MetronIssueDetail,
@@ -107,6 +108,7 @@ export default class MetronService extends Service {
 		this.parseServiceSchema({
 			name: "metron",
 			version: 1,
+			mixins: [SettingsMixin],
 
 			settings: {
 				metronBaseUrl: METRON_BASE_URL,
@@ -131,10 +133,51 @@ export default class MetronService extends Service {
 				 * const health = await broker.call("v1.metron.health");
 				 * // { status: "ok", configured: true, rateLimit: { burstRemaining: 95, ... } }
 				 */
+				/**
+				 * Verifies credentials with a minimal authenticated request.
+				 * Never echoes credentials or upstream error text.
+				 *
+				 * @action v1.metron.testConnection
+				 */
+				testConnection: {
+					rest: "POST /testConnection",
+					params: {
+						username: { type: "string", optional: true },
+						password: { type: "string", optional: true },
+					},
+					handler: async (
+						ctx: Context<{ username?: string; password?: string }>
+					): Promise<{ ok: boolean; message: string }> => {
+						const saved = await this.getCredentials();
+						const username = ctx.params.username || saved.username;
+						const password = ctx.params.password || saved.password;
+						if (!username || !password) {
+							return { ok: false, message: "no credentials" };
+						}
+						try {
+							await axios.get(`${METRON_BASE_URL}/series/`, {
+								params: { ["page_size"]: 1 },
+								headers: {
+									"Accept": "application/json",
+									"User-Agent": "ThreeTwo/1.0 (Metron API Client)",
+								},
+								timeout: DEFAULT_TIMEOUT,
+								auth: { username, password },
+							});
+							return { ok: true, message: "OK" };
+						} catch (err: unknown) {
+							if ((err as AxiosError)?.response?.status === 401) {
+								return { ok: false, message: "invalid credentials" };
+							}
+							return { ok: false, message: "request failed" };
+						}
+					},
+				},
+
 				health: {
 					rest: "GET /health",
 					handler: async () => {
-						const configured = this.isConfigured();
+						const configured = await this.isConfigured();
 						return {
 							status: configured ? "ok" : "unconfigured",
 							configured,
@@ -172,7 +215,7 @@ export default class MetronService extends Service {
 						page: { type: "number", optional: true, default: 1 },
 					},
 					handler: async (ctx: Context<SearchSeriesParams>): Promise<MetronSeriesSearchResult> => {
-						this.validateConfiguration();
+						await this.validateConfiguration();
 
 						const { name, page = 1 } = ctx.params;
 
@@ -204,7 +247,7 @@ export default class MetronService extends Service {
 						id: { type: "number", convert: true },
 					},
 					handler: async (ctx: Context<GetSeriesByIdParams>): Promise<MetronSeriesDetail> => {
-						this.validateConfiguration();
+						await this.validateConfiguration();
 
 						const { id } = ctx.params;
 
@@ -256,7 +299,7 @@ export default class MetronService extends Service {
 						page: { type: "number", optional: true, default: 1 },
 					},
 					handler: async (ctx: Context<SearchIssuesParams>): Promise<MetronIssueSearchResult> => {
-						this.validateConfiguration();
+						await this.validateConfiguration();
 
 						const params: Record<string, unknown> = {};
 
@@ -316,7 +359,7 @@ export default class MetronService extends Service {
 						id: { type: "number", convert: true },
 					},
 					handler: async (ctx: Context<GetIssueByIdParams>): Promise<MetronIssueDetail> => {
-						this.validateConfiguration();
+						await this.validateConfiguration();
 
 						const { id } = ctx.params;
 
@@ -403,7 +446,7 @@ export default class MetronService extends Service {
 					},
 					timeout: 10000000,
 					handler: async (ctx: Context<MetronVolumeSearchParams>): Promise<MetronVolumeSearchResult> => {
-						this.validateConfiguration();
+						await this.validateConfiguration();
 
 						const { scorerConfiguration, rawFileDetails } = ctx.params;
 						const { searchParams } = scorerConfiguration;
@@ -632,7 +675,7 @@ export default class MetronService extends Service {
 						resource: { type: "string" },
 					},
 					handler: async (ctx: Context<{ resource: string }>): Promise<unknown> => {
-						this.validateConfiguration();
+						await this.validateConfiguration();
 
 						const { resource } = ctx.params;
 						const endpoint = resource.startsWith("/") ? resource : `/${resource}`;
@@ -644,9 +687,9 @@ export default class MetronService extends Service {
 
 			events: {},
 
-			created: () => {
+			started: async () => {
 				// Log configuration status
-				if (this.isConfigured()) {
+				if (await this.isConfigured()) {
 					this.logger.info("Metron service initialized with API credentials");
 				} else {
 					this.logger.warn(
@@ -654,9 +697,7 @@ export default class MetronService extends Service {
 						"Set METRON_USERNAME and METRON_PASSWORD environment variables to enable API access."
 					);
 				}
-			},
 
-			started: async () => {
 				// Start cache cleanup interval
 				this.cacheCleanupInterval = setInterval(() => {
 					this.cleanCache();
@@ -689,10 +730,24 @@ export default class MetronService extends Service {
 	 * @returns {boolean} True if both METRON_USERNAME and METRON_PASSWORD are set
 	 * @private
 	 */
-	private isConfigured(): boolean {
-		const username = process.env.METRON_USERNAME;
-		const password = process.env.METRON_PASSWORD;
+	private async isConfigured(): Promise<boolean> {
+		const { username, password } = await this.getCredentials();
 		return !!(username && password);
+	}
+
+	/**
+	 * Reads the live Metron credentials from settings (env fallback via cfg).
+	 * @private
+	 */
+	private async getCredentials(): Promise<{
+		username?: string;
+		password?: string;
+	}> {
+		const cfg = (this as any).cfg;
+		return {
+			username: await cfg.get("sources.metron.username"),
+			password: await cfg.get("sources.metron.password"),
+		};
 	}
 
 	/**
@@ -701,8 +756,8 @@ export default class MetronService extends Service {
 	 * @throws {MoleculerError} METRON_AUTH_MISSING if credentials are not set
 	 * @private
 	 */
-	private validateConfiguration(): void {
-		if (!this.isConfigured()) {
+	private async validateConfiguration(): Promise<void> {
+		if (!(await this.isConfigured())) {
 			throw new MoleculerError(
 				"Metron API credentials not configured. Set METRON_USERNAME and METRON_PASSWORD environment variables.",
 				401,
@@ -749,8 +804,7 @@ export default class MetronService extends Service {
 			headers["If-Modified-Since"] = cached.lastModified;
 		}
 
-		const username = process.env.METRON_USERNAME;
-		const password = process.env.METRON_PASSWORD;
+		const { username, password } = await this.getCredentials();
 
 		try {
 			const response: AxiosResponse<T> = await axios.get(url, {

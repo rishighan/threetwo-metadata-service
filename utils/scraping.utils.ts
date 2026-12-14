@@ -4,14 +4,22 @@ import { faker } from "@faker-js/faker";
 import axios from "axios";
 import { JSDOM } from "jsdom";
 
-// Optional Tor
-const useTor = process.env.USE_TOR === "true";
-const torProxy = process.env.TOR_SOCKS_PROXY || "socks5://192.168.1.119:9050";
-
 // Apply stealth plugin
 puppeteer.use(StealthPlugin());
 
-export const getWeeklyPullList = async (url: string) => {
+export interface WeeklyPullListOptions {
+	useTor?: boolean;
+	torProxy?: string;
+}
+
+export const getWeeklyPullList = async (
+	url: string,
+	opts: WeeklyPullListOptions = {}
+) => {
+	const { useTor = false, torProxy } = opts;
+	if (useTor && !torProxy) {
+		throw new Error("Tor enabled but network.tor.proxy is empty");
+	}
 	const browser = await puppeteer.launch({
 		headless: true,
 		slowMo: 50,

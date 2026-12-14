@@ -12,8 +12,19 @@ jest.mock("fs");
 const mockedFs = fs as jest.Mocked<typeof fs>;
 
 describe("Test 'gcd' service", () => {
-	const broker = new ServiceBroker({ logger: false });
-	broker.createService(GCDService);
+	// GCD path/cache are restart-class: read once in `started`. Each test sets its env
+	// first, so the service is (re)started lazily on the first call of the test.
+	let realBroker: ServiceBroker | null = null;
+	const broker = {
+		call: async (...args: any[]) => {
+			if (!realBroker) {
+				realBroker = new ServiceBroker({ logger: false });
+				realBroker.createService(GCDService);
+				await realBroker.start();
+			}
+			return (realBroker.call as any)(...args);
+		},
+	};
 
 	// Store original env vars
 	const originalEnv = process.env;
@@ -36,8 +47,10 @@ describe("Test 'gcd' service", () => {
 		get: mockGet,
 	};
 
-	beforeAll(() => broker.start());
-	afterAll(() => broker.stop());
+	afterEach(async () => {
+		if (realBroker) await realBroker.stop();
+		realBroker = null;
+	});
 
 	beforeEach(() => {
 		// Reset mocks before each test
@@ -47,8 +60,8 @@ describe("Test 'gcd' service", () => {
 
 		// Setup default mock behavior
 		mockPrepare.mockReturnValue(mockStatement);
-		mockedFs.existsSync = jest.fn().mockReturnValue(true);
-		mockedFs.statSync = jest.fn().mockReturnValue({
+		mockedFs.existsSync.mockReturnValue(true);
+		(mockedFs.statSync as jest.Mock).mockReturnValue({
 			size: 1024 * 1024 * 100, // 100MB
 			mtime: new Date("2024-01-01T00:00:00Z"),
 		});
@@ -69,7 +82,7 @@ describe("Test 'gcd' service", () => {
 	describe("Test 'v1.gcd.health' action", () => {
 		it("should return unconfigured status when database path is missing", async () => {
 			delete process.env.GCD_DATABASE_PATH;
-			mockedFs.existsSync = jest.fn().mockReturnValue(false);
+			mockedFs.existsSync.mockReturnValue(false);
 
 			const res = (await broker.call("v1.gcd.health")) as any;
 
@@ -79,8 +92,8 @@ describe("Test 'gcd' service", () => {
 
 		it("should return ok status when database is configured", async () => {
 			process.env.GCD_DATABASE_PATH = "/path/to/gcd.sqlite";
-			mockedFs.existsSync = jest.fn().mockReturnValue(true);
-			mockedFs.statSync = jest.fn().mockReturnValue({
+			mockedFs.existsSync.mockReturnValue(true);
+			(mockedFs.statSync as jest.Mock).mockReturnValue({
 				size: 1024 * 1024 * 500,
 				mtime: new Date("2024-01-01T00:00:00Z"),
 			});
@@ -99,14 +112,14 @@ describe("Test 'gcd' service", () => {
 	describe("Test configuration validation", () => {
 		it("should throw error when database is not configured for searchSeries", async () => {
 			delete process.env.GCD_DATABASE_PATH;
-			mockedFs.existsSync = jest.fn().mockReturnValue(false);
+			mockedFs.existsSync.mockReturnValue(false);
 
 			await expect(broker.call("v1.gcd.searchSeries", { name: "Batman" })).rejects.toThrow();
 		});
 
 		it("should throw error when database is not configured for getSeriesById", async () => {
 			delete process.env.GCD_DATABASE_PATH;
-			mockedFs.existsSync = jest.fn().mockReturnValue(false);
+			mockedFs.existsSync.mockReturnValue(false);
 
 			await expect(broker.call("v1.gcd.getSeriesById", { id: 1 })).rejects.toThrow();
 		});
@@ -118,7 +131,7 @@ describe("Test 'gcd' service", () => {
 	describe("Test 'v1.gcd.searchSeries' action", () => {
 		beforeEach(() => {
 			process.env.GCD_DATABASE_PATH = "/path/to/gcd.sqlite";
-			mockedFs.existsSync = jest.fn().mockReturnValue(true);
+			mockedFs.existsSync.mockReturnValue(true);
 		});
 
 		it("should validate required name parameter", async () => {
@@ -152,7 +165,7 @@ describe("Test 'gcd' service", () => {
 	describe("Test 'v1.gcd.getSeriesById' action", () => {
 		beforeEach(() => {
 			process.env.GCD_DATABASE_PATH = "/path/to/gcd.sqlite";
-			mockedFs.existsSync = jest.fn().mockReturnValue(true);
+			mockedFs.existsSync.mockReturnValue(true);
 		});
 
 		it("should validate required id parameter", async () => {
@@ -163,7 +176,7 @@ describe("Test 'gcd' service", () => {
 			mockGet.mockReturnValue(undefined);
 
 			await expect(broker.call("v1.gcd.getSeriesById", { id: 99999 })).rejects.toMatchObject({
-				code: "GCD_NOT_FOUND",
+				type: "GCD_NOT_FOUND",
 			});
 		});
 
@@ -200,7 +213,7 @@ describe("Test 'gcd' service", () => {
 	describe("Test 'v1.gcd.searchIssues' action", () => {
 		beforeEach(() => {
 			process.env.GCD_DATABASE_PATH = "/path/to/gcd.sqlite";
-			mockedFs.existsSync = jest.fn().mockReturnValue(true);
+			mockedFs.existsSync.mockReturnValue(true);
 		});
 
 		it("should search issues without filters", async () => {
@@ -240,7 +253,7 @@ describe("Test 'gcd' service", () => {
 	describe("Test 'v1.gcd.getIssueById' action", () => {
 		beforeEach(() => {
 			process.env.GCD_DATABASE_PATH = "/path/to/gcd.sqlite";
-			mockedFs.existsSync = jest.fn().mockReturnValue(true);
+			mockedFs.existsSync.mockReturnValue(true);
 		});
 
 		it("should validate required id parameter", async () => {
@@ -251,12 +264,12 @@ describe("Test 'gcd' service", () => {
 			mockGet.mockReturnValue(undefined);
 
 			await expect(broker.call("v1.gcd.getIssueById", { id: 99999 })).rejects.toMatchObject({
-				code: "GCD_NOT_FOUND",
+				type: "GCD_NOT_FOUND",
 			});
 		});
 
 		it("should return issue with embedded series when found", async () => {
-			const mockRow = {
+			const mockRow: any = {
 				id: 1000,
 				number: "1",
 				series_id: 100,
@@ -299,7 +312,7 @@ describe("Test 'gcd' service", () => {
 	describe("Test 'v1.gcd.getStoriesForIssue' action", () => {
 		beforeEach(() => {
 			process.env.GCD_DATABASE_PATH = "/path/to/gcd.sqlite";
-			mockedFs.existsSync = jest.fn().mockReturnValue(true);
+			mockedFs.existsSync.mockReturnValue(true);
 		});
 
 		it("should validate required issueId parameter", async () => {
@@ -354,22 +367,11 @@ describe("Test 'gcd' service", () => {
 	describe("Test 'v1.gcd.volumeBasedSearch' action", () => {
 		beforeEach(() => {
 			process.env.GCD_DATABASE_PATH = "/path/to/gcd.sqlite";
-			mockedFs.existsSync = jest.fn().mockReturnValue(true);
+			mockedFs.existsSync.mockReturnValue(true);
 
-			// Mock socket broadcast
-			broker.call = jest.fn().mockImplementation((action: string, params: any) => {
-				if (action === "socket.broadcast") {
-					return Promise.resolve();
-				}
-				// Call the actual action for other calls
-				return (broker as any).callWithoutMock(action, params);
-			});
 		});
 
 		it("should validate required scorerConfiguration parameter", async () => {
-			// Restore real broker.call for this test
-			broker.call = jest.fn().mockRejectedValue(new Error("Parameters validation error"));
-
 			await expect(broker.call("v1.gcd.volumeBasedSearch", {})).rejects.toThrow();
 		});
 
@@ -395,7 +397,7 @@ describe("Test 'gcd' service", () => {
 	describe("Test database error handling", () => {
 		beforeEach(() => {
 			process.env.GCD_DATABASE_PATH = "/path/to/gcd.sqlite";
-			mockedFs.existsSync = jest.fn().mockReturnValue(true);
+			mockedFs.existsSync.mockReturnValue(true);
 		});
 
 		it("should handle database errors gracefully", async () => {
@@ -413,7 +415,7 @@ describe("Test 'gcd' service", () => {
 	describe("Test row mapping", () => {
 		beforeEach(() => {
 			process.env.GCD_DATABASE_PATH = "/path/to/gcd.sqlite";
-			mockedFs.existsSync = jest.fn().mockReturnValue(true);
+			mockedFs.existsSync.mockReturnValue(true);
 		});
 
 		it("should map database row to GCDSeries correctly", async () => {
@@ -439,16 +441,16 @@ describe("Test 'gcd' service", () => {
 			expect(res).toMatchObject({
 				id: 100,
 				name: "Batman",
-				sort_name: "Batman",
-				year_began: 1940,
-				year_ended: 2011,
-				issue_count: 713,
-				publisher_id: 1,
+				sortName: "Batman",
+				yearBegan: 1940,
+				yearEnded: 2011,
+				issueCount: 713,
+				publisherId: 1,
 			});
 		});
 
 		it("should handle null publisher gracefully", async () => {
-			const mockRow = {
+			const mockRow: any = {
 				id: 100,
 				name: "Unknown Series",
 				sort_name: "Unknown Series",
@@ -471,7 +473,7 @@ describe("Test 'gcd' service", () => {
 		});
 
 		it("should map issue number field correctly", async () => {
-			const mockRow = {
+			const mockRow: any = {
 				id: 1000,
 				number: "42", // Database field is 'number'
 				series_id: 100,
@@ -511,7 +513,7 @@ describe("Test 'gcd' service", () => {
 	describe("Test formatBytes helper (via health action)", () => {
 		it("should format bytes correctly", async () => {
 			process.env.GCD_DATABASE_PATH = "/path/to/gcd.sqlite";
-			mockedFs.existsSync = jest.fn().mockReturnValue(true);
+			mockedFs.existsSync.mockReturnValue(true);
 
 			// Test various sizes
 			const testCases = [
@@ -523,7 +525,7 @@ describe("Test 'gcd' service", () => {
 			];
 
 			for (const tc of testCases) {
-				mockedFs.statSync = jest.fn().mockReturnValue({
+				(mockedFs.statSync as jest.Mock).mockReturnValue({
 					size: tc.size,
 					mtime: new Date("2024-01-01T00:00:00Z"),
 				});
@@ -531,6 +533,64 @@ describe("Test 'gcd' service", () => {
 				const res = (await broker.call("v1.gcd.health")) as any;
 				expect(res.databaseSize).toBe(tc.expected);
 			}
+		});
+	});
+	// ============================================
+	// Settings (cfg) integration
+	// ============================================
+	describe("settings integration", () => {
+		const startWithCfg = async (vals: Record<string, unknown>) => {
+			const b = new ServiceBroker({ logger: false });
+			const svc: any = b.createService(GCDService);
+			svc.cfg = { get: jest.fn(async (k: string) => vals[k]), invalidate: jest.fn() };
+			await b.start();
+			return { b, svc };
+		};
+
+		it("opens the path and cache size read from cfg once at start", async () => {
+			delete process.env.GCD_DATABASE_PATH;
+			mockedFs.existsSync.mockReturnValue(true);
+			const BetterSqlite3 = require("better-sqlite3");
+			const { b, svc } = await startWithCfg({
+				"sources.gcd.databasePath": "/cfg/gcd.sqlite",
+				"sources.gcd.cacheSize": 500,
+			});
+			expect(BetterSqlite3).toHaveBeenCalledWith("/cfg/gcd.sqlite", expect.objectContaining({ readonly: true }));
+			expect(mockPragma).toHaveBeenCalledWith("cache_size = 500");
+			expect(svc.cfg.get).toHaveBeenCalledWith("sources.gcd.databasePath");
+			await b.stop();
+		});
+
+		it("starts without a database when cfg has no path", async () => {
+			const BetterSqlite3 = require("better-sqlite3");
+			const { b } = await startWithCfg({});
+			expect(BetterSqlite3).not.toHaveBeenCalled();
+			await b.stop();
+		});
+
+		describe("v1.gcd.testConnection", () => {
+			it("returns ok when the series table is readable", async () => {
+				mockedFs.existsSync.mockReturnValue(true);
+				mockGet.mockReturnValue({ 1: 1 });
+				const res: any = await broker.call("v1.gcd.testConnection", { databasePath: "/x/gcd.sqlite" });
+				expect(res).toEqual({ ok: true, message: "OK" });
+				expect(mockClose).toHaveBeenCalled();
+			});
+
+			it("returns ok:false when the file is missing", async () => {
+				mockedFs.existsSync.mockReturnValue(false);
+				const res: any = await broker.call("v1.gcd.testConnection", { databasePath: "/x/gcd.sqlite" });
+				expect(res.ok).toBe(false);
+			});
+
+			it("returns ok:false when the table cannot be read", async () => {
+				mockedFs.existsSync.mockReturnValue(true);
+				mockPrepare.mockImplementation(() => {
+					throw new Error("no such table");
+				});
+				const res: any = await broker.call("v1.gcd.testConnection", { databasePath: "/x/gcd.sqlite" });
+				expect(res.ok).toBe(false);
+			});
 		});
 	});
 });

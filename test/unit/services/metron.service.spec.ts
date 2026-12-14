@@ -1,6 +1,7 @@
 "use strict";
 
 import { Errors, ServiceBroker, Context } from "moleculer";
+import { ENV_MAP } from "../../../utils/settings.client";
 import MetronService from "../../../services/metron.service";
 
 // Mock axios
@@ -10,12 +11,19 @@ const mockedAxios = axios as jest.Mocked<typeof axios>;
 
 describe("Test 'metron' service", () => {
 	const broker = new ServiceBroker({ logger: false });
-	broker.createService(MetronService);
+	const service: any = broker.createService(MetronService);
+
+	// cfg stand-in that reads the env live (the real cfg binds to the process.env
+	// object at creation, which these tests replace per test).
+	const envGet = jest.fn(async (key: string) => process.env[ENV_MAP[key]]);
 
 	// Store original env vars
 	const originalEnv = process.env;
 
-	beforeAll(() => broker.start());
+	beforeAll(async () => {
+		await broker.start();
+		service.cfg = { get: envGet, invalidate: jest.fn() };
+	});
 	afterAll(() => broker.stop());
 
 	beforeEach(() => {
@@ -87,7 +95,7 @@ describe("Test 'metron' service", () => {
 		});
 
 		it("should search series by name", async () => {
-			const mockResponse = {
+			const mockResponse: any = {
 				data: {
 					count: 2,
 					next: null,
@@ -181,7 +189,7 @@ describe("Test 'metron' service", () => {
 		});
 
 		it("should get series details by ID", async () => {
-			const mockSeriesDetail = {
+			const mockSeriesDetail: any = {
 				id: 1,
 				name: "Batman",
 				sort_name: "Batman",
@@ -232,7 +240,7 @@ describe("Test 'metron' service", () => {
 		});
 
 		it("should search issues by series_id", async () => {
-			const mockResponse = {
+			const mockResponse: any = {
 				data: {
 					count: 1,
 					next: null,
@@ -317,7 +325,7 @@ describe("Test 'metron' service", () => {
 		});
 
 		it("should get issue details by ID", async () => {
-			const mockIssueDetail = {
+			const mockIssueDetail: any = {
 				id: 101,
 				number: "1",
 				cover_date: "2024-01-15",
@@ -399,7 +407,7 @@ describe("Test 'metron' service", () => {
 			await expect(
 				broker.call("v1.metron.searchSeries", { name: "Batman" })
 			).rejects.toMatchObject({
-				code: "METRON_AUTH_FAILED",
+				type: "METRON_AUTH_FAILED",
 			});
 		});
 
@@ -414,7 +422,7 @@ describe("Test 'metron' service", () => {
 			await expect(
 				broker.call("v1.metron.getSeriesById", { id: 99999 })
 			).rejects.toMatchObject({
-				code: "METRON_NOT_FOUND",
+				type: "METRON_NOT_FOUND",
 			});
 		});
 
@@ -430,7 +438,7 @@ describe("Test 'metron' service", () => {
 			await expect(
 				broker.call("v1.metron.searchSeries", { name: "Batman" })
 			).rejects.toMatchObject({
-				code: "METRON_RATE_LIMITED",
+				type: "METRON_RATE_LIMITED",
 			});
 		});
 
@@ -443,7 +451,7 @@ describe("Test 'metron' service", () => {
 			await expect(
 				broker.call("v1.metron.searchSeries", { name: "Batman" })
 			).rejects.toMatchObject({
-				code: "METRON_TIMEOUT",
+				type: "METRON_TIMEOUT",
 			});
 		});
 
@@ -455,7 +463,7 @@ describe("Test 'metron' service", () => {
 			await expect(
 				broker.call("v1.metron.searchSeries", { name: "Batman" })
 			).rejects.toMatchObject({
-				code: "METRON_UNKNOWN_ERROR",
+				type: "METRON_UNKNOWN_ERROR",
 			});
 		});
 	});
@@ -471,7 +479,7 @@ describe("Test 'metron' service", () => {
 
 		it("should use cached data on 304 response", async () => {
 			// First request - return data with Last-Modified header
-			const mockData = {
+			const mockData: any = {
 				count: 1,
 				next: null,
 				previous: null,
@@ -506,7 +514,7 @@ describe("Test 'metron' service", () => {
 	// ============================================
 	describe("Test 'v1.metron.getMetronMatchScores' action", () => {
 		it("should score candidates correctly", async () => {
-			const candidates = [
+			const candidates: any = [
 				{
 					issue: {
 						id: 1,
@@ -582,6 +590,71 @@ describe("Test 'metron' service", () => {
 				expect.stringContaining("/publisher/1/"),
 				expect.any(Object)
 			);
+		});
+	});
+	// ============================================
+	// Settings (cfg) integration
+	// ============================================
+	describe("settings integration", () => {
+		beforeEach(() => {
+			delete process.env.METRON_USERNAME;
+			delete process.env.METRON_PASSWORD;
+			mockedAxios.get.mockResolvedValue({ data: { results: [], count: 0 }, headers: {} } as any);
+		});
+
+		it("reads credentials from cfg and uses a changed value on the next request", async () => {
+			const vals: Record<string, string> = {
+				"sources.metron.username": "u1",
+				"sources.metron.password": "p1",
+			};
+			envGet.mockImplementation(async (k: string) => vals[k]);
+			await broker.call("v1.metron.searchSeries", { name: "Batman" });
+			expect((mockedAxios.get.mock.calls[0][1] as any).auth).toEqual({ username: "u1", password: "p1" });
+
+			vals["sources.metron.username"] = "u2";
+			await broker.call("v1.metron.searchSeries", { name: "Batman" });
+			expect((mockedAxios.get.mock.calls[1][1] as any).auth.username).toBe("u2");
+			envGet.mockImplementation(async (key: string) => process.env[ENV_MAP[key]]);
+		});
+
+		it("isConfigured is false when either credential is missing", async () => {
+			envGet.mockImplementation(async (k: string) =>
+				k === "sources.metron.username" ? "u" : undefined
+			);
+			expect(await service.isConfigured()).toBe(false);
+			envGet.mockImplementation(async (k: string) =>
+				k === "sources.metron.password" ? "p" : undefined
+			);
+			expect(await service.isConfigured()).toBe(false);
+			envGet.mockImplementation(async () => "x");
+			expect(await service.isConfigured()).toBe(true);
+			envGet.mockImplementation(async (key: string) => process.env[ENV_MAP[key]]);
+		});
+
+		describe("v1.metron.testConnection", () => {
+			it("returns ok on 200 using param credentials", async () => {
+				const res: any = await broker.call("v1.metron.testConnection", {
+					username: "tu",
+					password: "tp",
+				});
+				expect(res).toEqual({ ok: true, message: "OK" });
+				expect((mockedAxios.get.mock.calls[0][1] as any).auth).toEqual({ username: "tu", password: "tp" });
+			});
+
+			it("returns invalid credentials on 401 without echoing them", async () => {
+				mockedAxios.get.mockRejectedValue({ response: { status: 401 }, message: "secret-pw" });
+				const res: any = await broker.call("v1.metron.testConnection", {
+					username: "tu",
+					password: "secret-pw",
+				});
+				expect(res).toEqual({ ok: false, message: "invalid credentials" });
+			});
+
+			it("returns ok:false with no credentials", async () => {
+				const res: any = await broker.call("v1.metron.testConnection", {});
+				expect(res.ok).toBe(false);
+				expect(mockedAxios.get).not.toHaveBeenCalled();
+			});
 		});
 	});
 });

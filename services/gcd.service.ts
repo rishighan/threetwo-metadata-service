@@ -2,6 +2,7 @@
 
 import * as fs from "fs";
 import { Service, ServiceBroker, Context, Errors } from "moleculer";
+import SettingsMixin from "../mixins/settings.mixin";
 import {
 	GCDSeries,
 	GCDIssue,
@@ -62,7 +63,7 @@ type Database = ReturnType<typeof require>;
  * // Get issue details by ID
  * const issue = await broker.call("v1.gcd.getIssueById", { id: 12345 });
  *
- * @requires GCD_DATABASE_PATH - Environment variable pointing to SQLite file
+ * @requires sources.gcd.databasePath - Setting (env GCD_DATABASE_PATH fallback) pointing to SQLite file
  */
 export default class GCDService extends Service {
 	/**
@@ -70,6 +71,10 @@ export default class GCDService extends Service {
 	 * @private
 	 */
 	private db: Database | null = null;
+
+	/** Restart-class settings, read once in `started`. */
+	private dbPath: string | undefined;
+	private cacheSize = 10000;
 
 	/**
 	 * Creates an instance of GCDService.
@@ -81,6 +86,7 @@ export default class GCDService extends Service {
 		this.parseServiceSchema({
 			name: "gcd",
 			version: 1,
+			mixins: [SettingsMixin],
 
 			settings: {
 				defaultPageSize: DEFAULT_PAGE_SIZE,
@@ -97,6 +103,49 @@ export default class GCDService extends Service {
 				 * @action v1.gcd.health
 				 * @returns {GCDHealthResponse} Health status object
 				 */
+				/**
+				 * Opens the given (or configured) database read-only and checks
+				 * that the series table is readable.
+				 *
+				 * @action v1.gcd.testConnection
+				 */
+				testConnection: {
+					rest: "POST /testConnection",
+					params: { databasePath: { type: "string", optional: true } },
+					handler: async (
+						ctx: Context<{ databasePath?: string }>
+					): Promise<{ ok: boolean; message: string }> => {
+						const path =
+							ctx.params.databasePath ||
+							(await (this as any).cfg.get("sources.gcd.databasePath"));
+						if (!path) {
+							return { ok: false, message: "no database path" };
+						}
+						if (!fs.existsSync(path)) {
+							return { ok: false, message: "database file not found" };
+						}
+						let testDb: Database | null = null;
+						try {
+							// eslint-disable-next-line @typescript-eslint/no-require-imports
+							const BetterSqlite3 = require("better-sqlite3");
+							testDb = new BetterSqlite3(path, {
+								readonly: true,
+								fileMustExist: true,
+							});
+							testDb.prepare("SELECT 1 FROM gcd_series LIMIT 1").get();
+							return { ok: true, message: "OK" };
+						} catch {
+							return { ok: false, message: "cannot read series table" };
+						} finally {
+							try {
+								testDb?.close();
+							} catch {
+								// Ignore close errors
+							}
+						}
+					},
+				},
+
 				health: {
 					rest: "GET /health",
 					handler: async (): Promise<GCDHealthResponse> => {
@@ -110,7 +159,7 @@ export default class GCDService extends Service {
 						}
 
 						try {
-							const dbPath = process.env.GCD_DATABASE_PATH!;
+							const dbPath = this.dbPath!;
 							const stats = fs.statSync(dbPath);
 
 							return {
@@ -547,21 +596,22 @@ export default class GCDService extends Service {
 
 			events: {},
 
-			created: () => {
-				// Log configuration status
+			started: async () => {
+				// Restart-class: read once. cfg falls back to env if core is down.
+				const cfg = (this as any).cfg;
+				this.dbPath = await cfg.get("sources.gcd.databasePath");
+				const cacheSize = await cfg.get("sources.gcd.cacheSize");
+				if (typeof cacheSize === "number" && cacheSize !== 0) {
+					this.cacheSize = cacheSize;
+				}
 				if (this.isConfigured()) {
-					this.logger.info("GCD service initialized with database path:", process.env.GCD_DATABASE_PATH);
+					this.logger.info("GCD service initialized with database path:", this.dbPath);
+					await this.openDatabase();
 				} else {
 					this.logger.warn(
 						"GCD service initialized WITHOUT database. " +
-						"Set GCD_DATABASE_PATH environment variable to enable database access."
+						"Set sources.gcd.databasePath (or GCD_DATABASE_PATH) to enable database access."
 					);
-				}
-			},
-
-			started: async () => {
-				if (this.isConfigured()) {
-					await this.openDatabase();
 				}
 				this.logger.info("GCD service started");
 			},
@@ -581,17 +631,16 @@ export default class GCDService extends Service {
 	 * Checks if the service is properly configured with database path.
 	 */
 	private isConfigured(): boolean {
-		const dbPath = process.env.GCD_DATABASE_PATH;
-		return !!(dbPath && fs.existsSync(dbPath));
+		return !!(this.dbPath && fs.existsSync(this.dbPath));
 	}
 
 	/**
 	 * Validates that database is configured and connected.
 	 */
 	private validateConfiguration(): void {
-		if (!process.env.GCD_DATABASE_PATH) {
+		if (!this.dbPath) {
 			throw new MoleculerError(
-				"GCD database path not configured. Set GCD_DATABASE_PATH environment variable.",
+				"GCD database path not configured. Set sources.gcd.databasePath.",
 				503,
 				GCD_ERROR_CODES.NOT_CONFIGURED
 			);
@@ -610,10 +659,10 @@ export default class GCDService extends Service {
 	 * Opens the SQLite database connection.
 	 */
 	private async openDatabase(): Promise<void> {
-		const dbPath = process.env.GCD_DATABASE_PATH;
+		const dbPath = this.dbPath;
 
 		if (!dbPath) {
-			this.logger.warn("GCD_DATABASE_PATH not set, skipping database connection");
+			this.logger.warn("GCD database path not set, skipping database connection");
 			return;
 		}
 
@@ -638,8 +687,7 @@ export default class GCDService extends Service {
 			// Try to set performance optimizations, but don't fail if they don't work
 			// On readonly databases, some SQLite configurations may reject these
 			try {
-				const cacheSize = process.env.GCD_CACHE_SIZE || "10000";
-				this.db.pragma(`cache_size = ${cacheSize}`);
+				this.db.pragma(`cache_size = ${this.cacheSize}`);
 			} catch (pragmaErr) {
 				this.logger.debug("Could not set cache_size pragma (readonly database):", pragmaErr);
 			}

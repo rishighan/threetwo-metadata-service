@@ -5,6 +5,8 @@ import ComicVineService from "../../../services/comicvine.service";
 
 jest.mock("axios");
 import axios from "axios";
+import * as scraping from "../../../utils/scraping.utils";
+jest.mock("../../../utils/scraping.utils", () => ({ getWeeklyPullList: jest.fn().mockResolvedValue([]) }));
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 
 describe("Test 'comicvine' service settings integration", () => {
@@ -75,5 +77,17 @@ describe("Test 'comicvine' service settings integration", () => {
 			expect(res.ok).toBe(false);
 			expect(JSON.stringify(res)).not.toContain("KEY1");
 		});
+	});
+
+	it("getWeeklyPullList passes the Tor options from cfg, read once", async () => {
+		getMock.mockImplementation(async (k: string) =>
+			k === "network.tor.enabled" ? true : k === "network.tor.proxy" ? "socks5://h:9050" : undefined
+		);
+		const params = { startDate: "2026-01-07", currentPage: "1", pageSize: "10" };
+		await broker.call("comicvine.getWeeklyPullList", params);
+		await broker.call("comicvine.getWeeklyPullList", params);
+		const mocked = scraping.getWeeklyPullList as jest.Mock;
+		expect(mocked.mock.calls[0][1]).toEqual({ useTor: true, torProxy: "socks5://h:9050" });
+		expect(getMock.mock.calls.filter(c => c[0] === "network.tor.proxy")).toHaveLength(1);
 	});
 });

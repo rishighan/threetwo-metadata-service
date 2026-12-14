@@ -162,7 +162,16 @@ export default class ComicVineService extends Service {
 						);
 
 						const url = `https://leagueofcomicgeeks.com/comics/new-comics/${startDate}`;
-						const issues = await getWeeklyPullList(url);
+						// Tor knobs are restart-class: read once, then kept for the process lifetime.
+						const self = this as any;
+						if (!self.torOpts) {
+							self.torOpts = {
+								useTor:
+									(await self.cfg.get("network.tor.enabled")) === true,
+								torProxy: await self.cfg.get("network.tor.proxy"),
+							};
+						}
+						const issues = await getWeeklyPullList(url, self.torOpts);
 
 						const count = issues.length;
 						const paginatedData = issues.slice(
