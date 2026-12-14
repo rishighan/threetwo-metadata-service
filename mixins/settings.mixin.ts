@@ -7,7 +7,7 @@ const SettingsMixin = {
 	},
 	events: {
 		"settings.changed"(this: any, ctx: { params: { keys: string[]; version?: number } }) {
-			this.cfg.invalidate(ctx.params.keys);
+			this.cfg.invalidate(ctx.params.keys ?? []);
 		},
 	},
 };

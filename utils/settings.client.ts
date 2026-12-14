@@ -11,6 +11,29 @@ export const ENV_MAP: Record<string, string> = {
 	"network.tor.proxy": "TOR_SOCKS_PROXY",
 };
 
+/** Value types per key; keep in step with core's registry types. Unlisted keys are strings. */
+export const TYPE_MAP: Record<string, "string" | "number" | "boolean"> = {
+	"sources.gcd.cacheSize": "number",
+	"network.tor.enabled": "boolean",
+};
+
+function coerce(key: string, raw: string | undefined): unknown {
+	if (raw === undefined) return undefined;
+	switch (TYPE_MAP[key]) {
+		case "number": {
+			if (raw.trim() === "") return undefined;
+			const n = Number(raw);
+			return Number.isNaN(n) ? undefined : n;
+		}
+		case "boolean":
+			return raw === "true" || raw === "1";
+		default:
+			return raw;
+	}
+}
+
+const WARN_INTERVAL_MS = 60_000;
+
 export interface Cfg {
 	get<T = string>(key: string): Promise<T | undefined>;
 	invalidate(keys: string[]): void;
@@ -23,37 +46,61 @@ export function createCfg(
 	const timeoutMs = opts.timeoutMs ?? 1500;
 	const env = opts.env ?? process.env;
 	const cache = new Map<string, unknown>();
+	const inflight = new Map<string, Promise<unknown>>();
+	const gen = new Map<string, number>();
+	const lastWarn = new Map<string, number>();
 
 	const fromEnv = (key: string): unknown => {
 		const name = ENV_MAP[key];
-		return name ? env[name] : undefined;
+		return name ? coerce(key, env[name]) : undefined;
+	};
+
+	const fetchKey = async (key: string): Promise<unknown> => {
+		const startGen = gen.get(key) ?? 0;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const timeout = new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new Error("settings.get timeout")), timeoutMs);
+			});
+			const res = (await Promise.race([
+				broker.call("settings.get", { keys: [key] }, { timeout: timeoutMs }),
+				timeout,
+			])) as Record<string, unknown> | undefined;
+			// Core already applies env + default, so its answer is authoritative and cached.
+			const value = res?.[key] ?? fromEnv(key);
+			if ((gen.get(key) ?? 0) === startGen) cache.set(key, value);
+			return value;
+		} catch {
+			// Key name only, never the value. Fallback is not cached so the next get retries.
+			const now = Date.now();
+			if (now - (lastWarn.get(key) ?? -Infinity) >= WARN_INTERVAL_MS) {
+				lastWarn.set(key, now);
+				console.warn(`settings.get unavailable for "${key}", using env fallback`);
+			}
+			return fromEnv(key);
+		} finally {
+			if (timer) clearTimeout(timer);
+		}
 	};
 
 	return {
 		async get<T = string>(key: string): Promise<T | undefined> {
 			if (cache.has(key)) return cache.get(key) as T | undefined;
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			try {
-				const timeout = new Promise<never>((_, reject) => {
-					timer = setTimeout(() => reject(new Error("settings.get timeout")), timeoutMs);
+			let p = inflight.get(key);
+			if (!p) {
+				p = fetchKey(key).finally(() => {
+					if (inflight.get(key) === p) inflight.delete(key);
 				});
-				const res = (await Promise.race([
-					broker.call("settings.get", { keys: [key] }, { timeout: timeoutMs }),
-					timeout,
-				])) as Record<string, unknown> | undefined;
-				const value = res?.[key] ?? fromEnv(key);
-				if (res?.[key] !== undefined) cache.set(key, res[key]);
-				return value as T | undefined;
-			} catch {
-				// Never log the value; key name only. Fallback is not cached so the next get retries.
-				console.warn(`settings.get unavailable for "${key}", using env fallback`);
-				return fromEnv(key) as T | undefined;
-			} finally {
-				if (timer) clearTimeout(timer);
+				inflight.set(key, p);
 			}
+			return (await p) as T | undefined;
 		},
 		invalidate(keys: string[]): void {
-			for (const k of keys) cache.delete(k);
+			for (const k of keys) {
+				cache.delete(k);
+				inflight.delete(k);
+				gen.set(k, (gen.get(k) ?? 0) + 1);
+			}
 		},
 	};
 }

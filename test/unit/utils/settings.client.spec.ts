@@ -80,6 +80,68 @@ describe("cfg helper", () => {
 		expect(await failing.get("unmapped.key")).toBeUndefined();
 	});
 
+	it("fallback coerces env to the registry type", async () => {
+		const down = () => ({ call: jest.fn().mockRejectedValue(new Error("down")) } as any);
+		const mk = (env: any) => createCfg(down(), { env });
+		expect(await mk({ GCD_CACHE_SIZE: "10000" }).get("sources.gcd.cacheSize")).toBe(10000);
+		expect(await mk({ GCD_CACHE_SIZE: "abc" }).get("sources.gcd.cacheSize")).toBeUndefined();
+		expect(await mk({ USE_TOR: "false" }).get("network.tor.enabled")).toBe(false);
+		expect(await mk({ USE_TOR: "0" }).get("network.tor.enabled")).toBe(false);
+		expect(await mk({ USE_TOR: "" }).get("network.tor.enabled")).toBe(false);
+		expect(await mk({ USE_TOR: "1" }).get("network.tor.enabled")).toBe(true);
+		expect(await mk({ USE_TOR: "true" }).get("network.tor.enabled")).toBe(true);
+		expect(await mk({ TOR_SOCKS_PROXY: "p:1" }).get("network.tor.proxy")).toBe("p:1");
+	});
+
+	it("caches an authoritative core answer even when unset", async () => {
+		const call = jest.fn().mockResolvedValue({});
+		const cfg = createCfg({ call } as any, { env: { USE_TOR: "true" } });
+		expect(await cfg.get("network.tor.enabled")).toBe(true);
+		expect(await cfg.get("network.tor.enabled")).toBe(true);
+		expect(call).toHaveBeenCalledTimes(1);
+	});
+
+	it("dedupes concurrent in-flight gets", async () => {
+		const call = jest.fn().mockResolvedValue({ k: "v" });
+		const cfg = createCfg({ call } as any, { env: {} });
+		const r = await Promise.all([cfg.get("k"), cfg.get("k"), cfg.get("k")]);
+		expect(r).toEqual(["v", "v", "v"]);
+		expect(call).toHaveBeenCalledTimes(1);
+	});
+
+	it("invalidate during an in-flight fetch does not cache the stale result", async () => {
+		let resolve!: (v: any) => void;
+		const call = jest
+			.fn()
+			.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+			.mockResolvedValueOnce({ k: "new" });
+		const cfg = createCfg({ call } as any, { env: {} });
+		const p = cfg.get("k");
+		cfg.invalidate(["k"]);
+		resolve({ k: "old" });
+		await p;
+		expect(await cfg.get("k")).toBe("new");
+		expect(call).toHaveBeenCalledTimes(2);
+	});
+
+	it("warns at most once per key per 60s and never logs values", async () => {
+		const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+		const cfg = createCfg({ call: jest.fn().mockRejectedValue(new Error("down")) } as any, {
+			env: { COMICVINE_API_KEY: "SECRET" },
+		});
+		await cfg.get(KEY);
+		await cfg.get(KEY);
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(JSON.stringify(warn.mock.calls)).not.toContain("SECRET");
+		warn.mockRestore();
+	});
+
+	it("mixin tolerates an event without keys", () => {
+		const self: any = { cfg: { invalidate: jest.fn() } };
+		(SettingsMixin as any).events["settings.changed"].call(self, { params: {} });
+		expect(self.cfg.invalidate).toHaveBeenCalledWith([]);
+	});
+
 	it("mixin created sets cfg; settings.changed invalidates exactly the event keys", () => {
 		const self: any = { broker: { call: jest.fn() } };
 		(SettingsMixin as any).created.call(self);
