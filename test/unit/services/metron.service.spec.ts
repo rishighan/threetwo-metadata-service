@@ -663,4 +663,44 @@ describe("Test 'metron' service", () => {
 			});
 		});
 	});
+	describe("cache lifetime from settings", () => {
+		const runStarted = async (ttl: unknown) => {
+			const spy = jest.spyOn(global, "setInterval");
+			const prev = service.cfg;
+			service.cfg = {
+				get: jest.fn(async (k: string) => (k === "sources.metron.cacheTtl" ? ttl : undefined)),
+				invalidate: jest.fn(),
+			};
+			try {
+				if (service.cacheCleanupInterval) clearInterval(service.cacheCleanupInterval);
+				for (const fn of ([] as any[]).concat(service.schema.started)) await fn.call(service);
+				return spy.mock.calls.map((c) => c[1]);
+			} finally {
+				clearInterval(service.cacheCleanupInterval);
+				service.cfg = prev;
+				spy.mockRestore();
+			}
+		};
+
+		it("reads sources.metron.cacheTtl in started()", async () => {
+			expect(await runStarted(60000)).toContain(60000);
+			expect(service.cacheTtlMs).toBe(60000);
+		});
+
+		it("keeps the 5 minute default when unset or invalid", async () => {
+			expect(await runStarted(undefined)).toContain(300000);
+			expect(service.cacheTtlMs).toBe(300000);
+			expect(await runStarted(0)).toContain(300000);
+		});
+
+		it("cleanCache expires entries by the configured lifetime", async () => {
+			await runStarted(1000);
+			service.resourceCache.set("old", { cachedAt: Date.now() - 2000 });
+			service.resourceCache.set("new", { cachedAt: Date.now() });
+			service.cleanCache();
+			expect(service.resourceCache.has("old")).toBe(false);
+			expect(service.resourceCache.has("new")).toBe(true);
+			service.resourceCache.clear();
+		});
+	});
 });

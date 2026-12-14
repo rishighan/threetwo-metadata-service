@@ -46,7 +46,7 @@ const MAX_SERIES_TO_SEARCH = 5;
 /** Maximum number of issues to fetch per series */
 const MAX_ISSUES_PER_SERIES = 20;
 
-/** Cache time-to-live in milliseconds (5 minutes) */
+/** Default cache time-to-live in milliseconds (5 minutes); `sources.metron.cacheTtl` overrides it. */
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
 /**
@@ -97,6 +97,12 @@ export default class MetronService extends Service {
 	 * @private
 	 */
 	private cacheCleanupInterval: ReturnType<typeof setInterval> | null = null;
+
+	/**
+	 * Cache lifetime in milliseconds, read once from `sources.metron.cacheTtl` in started().
+	 * @private
+	 */
+	private cacheTtlMs: number = CACHE_TTL_MS;
 
 	/**
 	 * Creates an instance of MetronService.
@@ -698,10 +704,14 @@ export default class MetronService extends Service {
 					);
 				}
 
+				// Cache lifetime is read once (apply: restart); keep the default when unset or invalid.
+				const ttl = Number(await (this as any).cfg.get("sources.metron.cacheTtl"));
+				this.cacheTtlMs = Number.isFinite(ttl) && ttl > 0 ? ttl : CACHE_TTL_MS;
+
 				// Start cache cleanup interval
 				this.cacheCleanupInterval = setInterval(() => {
 					this.cleanCache();
-				}, CACHE_TTL_MS);
+				}, this.cacheTtlMs);
 
 				this.logger.info("Metron service started");
 			},
@@ -1061,15 +1071,15 @@ export default class MetronService extends Service {
 	/**
 	 * Removes expired entries from the response cache.
 	 *
-	 * Called periodically via interval (every CACHE_TTL_MS).
-	 * Entries older than CACHE_TTL_MS are removed.
+	 * Called periodically via interval (every cacheTtlMs).
+	 * Entries older than cacheTtlMs are removed.
 	 *
 	 * @private
 	 */
 	private cleanCache(): void {
 		const now = Date.now();
 		for (const [key, value] of this.resourceCache.entries()) {
-			if (now - value.cachedAt > CACHE_TTL_MS) {
+			if (now - value.cachedAt > this.cacheTtlMs) {
 				this.resourceCache.delete(key);
 			}
 		}

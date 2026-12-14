@@ -14,6 +14,7 @@ export const ENV_MAP: Record<string, string> = {
 /** Value types per key; keep in step with core's registry types. Unlisted keys are strings. */
 export const TYPE_MAP: Record<string, "string" | "number" | "boolean"> = {
 	"sources.gcd.cacheSize": "number",
+	"sources.metron.cacheTtl": "number",
 	"network.tor.enabled": "boolean",
 };
 
@@ -55,6 +56,22 @@ export function createCfg(
 		return name ? coerce(key, env[name]) : undefined;
 	};
 
+	/**
+	 * Precedence: db > env > default, with env read in THIS process (the reader).
+	 * Core's env/default only apply when this process has no env value.
+	 * An older core without `$sources` keeps the previous behaviour.
+	 */
+	const pick = (
+		key: string,
+		res: (Record<string, unknown> & { $sources?: Record<string, string> }) | undefined
+	): unknown => {
+		const source = res?.$sources?.[key];
+		if (source === undefined) return res?.[key] ?? fromEnv(key);
+		if (source === "db") return res?.[key];
+		const local = fromEnv(key);
+		return local !== undefined ? local : res?.[key];
+	};
+
 	const fetchKey = async (key: string): Promise<unknown> => {
 		const startGen = gen.get(key) ?? 0;
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -63,11 +80,10 @@ export function createCfg(
 				timer = setTimeout(() => reject(new Error("settings.get timeout")), timeoutMs);
 			});
 			const res = (await Promise.race([
-				broker.call("settings.get", { keys: [key] }, { timeout: timeoutMs }),
+				broker.call("settings.get", { keys: [key], withSources: true }, { timeout: timeoutMs }),
 				timeout,
-			])) as Record<string, unknown> | undefined;
-			// Core already applies env + default, so its answer is authoritative and cached.
-			const value = res?.[key] ?? fromEnv(key);
+			])) as (Record<string, unknown> & { $sources?: Record<string, string> }) | undefined;
+			const value = pick(key, res);
 			if ((gen.get(key) ?? 0) === startGen) cache.set(key, value);
 			return value;
 		} catch {

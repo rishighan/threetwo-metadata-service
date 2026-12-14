@@ -1,4 +1,4 @@
-import { createCfg, ENV_MAP } from "../../../utils/settings.client";
+import { createCfg, ENV_MAP, TYPE_MAP } from "../../../utils/settings.client";
 import SettingsMixin from "../../../mixins/settings.mixin";
 
 const KEY = "sources.comicvine.apiKey";
@@ -24,7 +24,7 @@ describe("cfg helper", () => {
 		expect(await cfg.get(KEY)).toBe("db");
 		expect(await cfg.get(KEY)).toBe("db");
 		expect(call).toHaveBeenCalledTimes(1);
-		expect(call).toHaveBeenCalledWith("settings.get", { keys: [KEY] }, expect.anything());
+		expect(call).toHaveBeenCalledWith("settings.get", { keys: [KEY], withSources: true }, expect.anything());
 	});
 
 	it("invalidate forces a new call", async () => {
@@ -149,5 +149,66 @@ describe("cfg helper", () => {
 		self.cfg = { invalidate: jest.fn() };
 		(SettingsMixin as any).events["settings.changed"].call(self, { params: { keys: ["a", "b"], version: 3 } });
 		expect(self.cfg.invalidate).toHaveBeenCalledWith(["a", "b"]);
+	});
+	describe("precedence: db > env (this process) > core env > default", () => {
+		const TOR = "network.tor.enabled";
+		const SIZE = "sources.gcd.cacheSize";
+		const core = (key: string, value: unknown, source: string) =>
+			jest.fn().mockResolvedValue({ [key]: value, $sources: { [key]: source } });
+
+		it("db wins over this process's env", async () => {
+			const cfg = createCfg({ call: core(TOR, false, "db") } as any, { env: { USE_TOR: "true" } });
+			expect(await cfg.get(TOR)).toBe(false);
+		});
+
+		it("core env is used when this process has no env", async () => {
+			const cfg = createCfg({ call: core(SIZE, 42, "env") } as any, { env: {} });
+			expect(await cfg.get(SIZE)).toBe(42);
+		});
+
+		it("this process's env beats core's env", async () => {
+			const cfg = createCfg({ call: core(SIZE, 42, "env") } as any, { env: { GCD_CACHE_SIZE: "7" } });
+			expect(await cfg.get(SIZE)).toBe(7);
+		});
+
+		it("this process's env beats core's registry default (env-only deploy, USE_TOR=true)", async () => {
+			const cfg = createCfg({ call: core(TOR, false, "default") } as any, { env: { USE_TOR: "true" } });
+			expect(await cfg.get(TOR)).toBe(true);
+			const size = createCfg({ call: core(SIZE, 10000, "default") } as any, { env: { GCD_CACHE_SIZE: "500" } });
+			expect(await size.get(SIZE)).toBe(500);
+		});
+
+		it("no db and no env anywhere -> core default", async () => {
+			const cfg = createCfg({ call: core(SIZE, 10000, "default") } as any, { env: {} });
+			expect(await cfg.get(SIZE)).toBe(10000);
+		});
+
+		it("an unparseable local env falls through to core's value", async () => {
+			const cfg = createCfg({ call: core(SIZE, 10000, "default") } as any, { env: { GCD_CACHE_SIZE: "abc" } });
+			expect(await cfg.get(SIZE)).toBe(10000);
+		});
+
+		it("an older core without $sources keeps the previous behaviour", async () => {
+			const cfg = createCfg({ call: jest.fn().mockResolvedValue({ [TOR]: false }) } as any, { env: { USE_TOR: "true" } });
+			expect(await cfg.get(TOR)).toBe(false);
+		});
+
+		it("the resolved answer is cached and invalidation still refetches", async () => {
+			const call = core(TOR, false, "default");
+			const cfg = createCfg({ call } as any, { env: { USE_TOR: "true" } });
+			expect(await cfg.get(TOR)).toBe(true);
+			expect(await cfg.get(TOR)).toBe(true);
+			expect(call).toHaveBeenCalledTimes(1);
+			cfg.invalidate([TOR]);
+			call.mockResolvedValueOnce({ [TOR]: false, $sources: { [TOR]: "db" } });
+			expect(await cfg.get(TOR)).toBe(false);
+			expect(call).toHaveBeenCalledTimes(2);
+		});
+
+		it("metron cacheTtl is typed as a number", async () => {
+			const cfg = createCfg({ call: core("sources.metron.cacheTtl", 60000, "db") } as any, { env: {} });
+			expect(await cfg.get("sources.metron.cacheTtl")).toBe(60000);
+			expect(TYPE_MAP["sources.metron.cacheTtl"]).toBe("number");
+		});
 	});
 });

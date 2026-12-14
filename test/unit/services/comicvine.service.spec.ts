@@ -96,4 +96,55 @@ describe("Test 'comicvine' service settings integration", () => {
 		expect(mocked.mock.calls[0][1]).toEqual({ useTor: true, torProxy: "socks5://h:9050" });
 		expect(getMock.mock.calls.filter(c => c[0] === "network.tor.proxy")).toHaveLength(1);
 	});
+	describe("error logs never carry the api key", () => {
+		const KEY = "CV_SECRET_KEY";
+		const axiosErr = () =>
+			Object.assign(new Error("Request failed with status code 401"), {
+				isAxiosError: true,
+				config: { url: `https://comicvine.gamespot.com/api/issues?api_key=${KEY}`, params: { api_key: KEY } },
+				request: { path: `/api/issues?api_key=${KEY}` },
+				response: { status: 401, data: { error: "Invalid API Key" } },
+			});
+		let errSpy: jest.SpyInstance;
+		let logSpy: jest.SpyInstance;
+		const logged = () => JSON.stringify(errSpy.mock.calls.map((c) => c.map((x: any) => (x instanceof Error ? { ...x, message: x.message, stack: x.stack } : x))));
+
+		beforeAll(() => {
+			broker.createService({ name: "socket", actions: { broadcast: () => true } });
+		});
+		beforeEach(() => {
+			getMock.mockResolvedValue(KEY);
+			errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+			logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+		});
+		afterEach(() => {
+			errSpy.mockRestore();
+			logSpy.mockRestore();
+		});
+
+		it("getStoryArcs logs only message and status", async () => {
+			(mockedAxios as unknown as jest.Mock).mockRejectedValueOnce(axiosErr());
+			await broker.call("comicvine.getStoryArcs", { volumeUrl: "https://cv/volume/1/", volumeId: 1 });
+			expect(errSpy).toHaveBeenCalled();
+			expect(logged()).not.toContain(KEY);
+			expect(logged()).toContain("401");
+		});
+
+		it("volumeBasedSearch logs only message and status", async () => {
+			const orig = service.fetchVolumesFromCV;
+			service.fetchVolumesFromCV = jest.fn().mockRejectedValue(axiosErr());
+			try {
+				await broker
+					.call("comicvine.volumeBasedSearch", {
+						scorerConfiguration: { searchParams: { name: "x", year: "2000" } },
+						rawFileDetails: {},
+					})
+					.catch((): void => undefined);
+			} finally {
+				service.fetchVolumesFromCV = orig;
+			}
+			expect(errSpy).toHaveBeenCalled();
+			expect(logged()).not.toContain(KEY);
+		});
+	});
 });

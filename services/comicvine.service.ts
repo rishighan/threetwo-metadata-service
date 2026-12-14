@@ -10,6 +10,17 @@ const { calculateLimitAndOffset, paginate } = require("paginate-info");
 const { MoleculerError } = require("moleculer").Errors;
 
 const CV_BASE_URL = "https://comicvine.gamespot.com/api/";
+
+/**
+ * Loggable summary of an error: message and HTTP status only. Axios errors carry
+ * config.url / request.path, which hold the ComicVine api_key; never log the object.
+ */
+function describeError(err: unknown): string {
+	const e = err as any;
+	const status = e?.response?.status;
+	const message = String(e?.message ?? "unknown error").replace(/api_key=[^&\s]*/gi, "api_key=***");
+	return status ? `${message} (HTTP ${status})` : message;
+}
 export default class ComicVineService extends Service {
 	public constructor(public broker: ServiceBroker) {
 		super(broker);
@@ -511,7 +522,7 @@ export default class ComicVineService extends Service {
 							return scoredMatches;
 						} catch (err: unknown) {
 							const error = err as any;
-							console.error("Error in volumeBasedSearch:", error);
+							console.error("Error in volumeBasedSearch:", describeError(error));
 
 							// Surface error to UI
 							await this.broker.call("socket.broadcast", {
@@ -658,7 +669,7 @@ export default class ComicVineService extends Service {
 								} catch (error) {
 									console.error(
 										"An error occurred while processing story arcs:",
-										error
+										describeError(error)
 									);
 								}
 							} else {
@@ -669,7 +680,7 @@ export default class ComicVineService extends Service {
 						} catch (error) {
 							console.error(
 								"An error occurred while fetching data from ComicVine:",
-								error
+								describeError(error)
 							);
 						}
 					},
