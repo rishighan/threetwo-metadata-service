@@ -87,7 +87,7 @@ describe("cfg helper", () => {
 		expect(await mk({ GCD_CACHE_SIZE: "abc" }).get("sources.gcd.cacheSize")).toBeUndefined();
 		expect(await mk({ USE_TOR: "false" }).get("network.tor.enabled")).toBe(false);
 		expect(await mk({ USE_TOR: "0" }).get("network.tor.enabled")).toBe(false);
-		expect(await mk({ USE_TOR: "" }).get("network.tor.enabled")).toBe(false);
+		expect(await mk({ USE_TOR: "" }).get("network.tor.enabled")).toBeUndefined();
 		expect(await mk({ USE_TOR: "1" }).get("network.tor.enabled")).toBe(true);
 		expect(await mk({ USE_TOR: "true" }).get("network.tor.enabled")).toBe(true);
 		expect(await mk({ TOR_SOCKS_PROXY: "p:1" }).get("network.tor.proxy")).toBe("p:1");
@@ -209,6 +209,35 @@ describe("cfg helper", () => {
 			const cfg = createCfg({ call: core("sources.metron.cacheTtl", 60000, "db") } as any, { env: {} });
 			expect(await cfg.get("sources.metron.cacheTtl")).toBe(60000);
 			expect(TYPE_MAP["sources.metron.cacheTtl"]).toBe("number");
+		});
+	});
+
+	describe("empty/odd env values mirror core parseEnv", () => {
+		const down = () => ({ call: jest.fn().mockRejectedValue(new Error("down")) } as any);
+		const mk = (env: any) => createCfg(down(), { env });
+		it("empty or whitespace-only is unset for every type", async () => {
+			for (const v of ["", "  ", "\t"]) {
+				expect(await mk({ COMICVINE_API_KEY: v }).get(KEY)).toBeUndefined();
+				expect(await mk({ GCD_CACHE_SIZE: v }).get("sources.gcd.cacheSize")).toBeUndefined();
+				expect(await mk({ USE_TOR: v }).get("network.tor.enabled")).toBeUndefined();
+			}
+		});
+		it("empty local env does not override core's value", async () => {
+			const call = jest.fn().mockResolvedValue({ [KEY]: "corekey", $sources: { [KEY]: "env" } });
+			const cfg = createCfg({ call } as any, { env: { COMICVINE_API_KEY: "" } });
+			expect(await cfg.get(KEY)).toBe("corekey");
+			const call2 = jest.fn().mockResolvedValue({ "network.tor.enabled": true, $sources: { "network.tor.enabled": "env" } });
+			const cfg2 = createCfg({ call: call2 } as any, { env: { USE_TOR: "" } });
+			expect(await cfg2.get("network.tor.enabled")).toBe(true);
+		});
+		it("booleans parse like core: trim, case-insensitive, unparseable is unset", async () => {
+			expect(await mk({ USE_TOR: " TRUE " }).get("network.tor.enabled")).toBe(true);
+			expect(await mk({ USE_TOR: "False" }).get("network.tor.enabled")).toBe(false);
+			expect(await mk({ USE_TOR: "yes" }).get("network.tor.enabled")).toBeUndefined();
+		});
+		it("numbers: non-finite is unset", async () => {
+			expect(await mk({ GCD_CACHE_SIZE: "Infinity" }).get("sources.gcd.cacheSize")).toBeUndefined();
+			expect(await mk({ GCD_CACHE_SIZE: " 5 " }).get("sources.gcd.cacheSize")).toBe(5);
 		});
 	});
 });

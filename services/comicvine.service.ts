@@ -21,6 +21,20 @@ function describeError(err: unknown): string {
 	const message = String(e?.message ?? "unknown error").replace(/api_key=[^&\s]*/gi, "api_key=***");
 	return status ? `${message} (HTTP ${status})` : message;
 }
+/**
+ * Error safe to rethrow across the broker: message (api_key scrubbed), HTTP status and the
+ * code/type/retryable fields callers read. Never carries config, request or response.
+ */
+function sanitizeError(err: unknown): Error {
+	const e = err as any;
+	const out: any = new Error(String(e?.message ?? "unknown error").replace(/api_key=[^&\s]*/gi, "api_key=***"));
+	if (e?.name && e.name !== "Error") out.name = e.name;
+	for (const f of ["code", "type", "retryable"]) if (e?.[f] !== undefined) out[f] = e[f];
+	const status = e?.response?.status ?? e?.status;
+	if (status !== undefined) out.status = status;
+	return out;
+}
+
 export default class ComicVineService extends Service {
 	public constructor(public broker: ServiceBroker) {
 		super(broker);
@@ -542,8 +556,8 @@ export default class ComicVineService extends Service {
 								],
 							});
 
-							// Re-throw or return error response
-							throw error;
+							// Re-throw a sanitized error: the raw axios error carries the api_key in its url.
+							throw sanitizeError(error);
 						}
 					},
 				},

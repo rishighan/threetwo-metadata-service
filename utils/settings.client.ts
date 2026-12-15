@@ -18,16 +18,20 @@ export const TYPE_MAP: Record<string, "string" | "number" | "boolean"> = {
 	"network.tor.enabled": "boolean",
 };
 
+/** Mirrors core's parseEnv: empty/whitespace-only is unset; unparseable numbers/booleans are unset. */
 function coerce(key: string, raw: string | undefined): unknown {
-	if (raw === undefined) return undefined;
+	if (raw === undefined || raw.trim() === "") return undefined;
 	switch (TYPE_MAP[key]) {
 		case "number": {
-			if (raw.trim() === "") return undefined;
 			const n = Number(raw);
-			return Number.isNaN(n) ? undefined : n;
+			return Number.isFinite(n) ? n : undefined;
 		}
-		case "boolean":
-			return raw === "true" || raw === "1";
+		case "boolean": {
+			const v = raw.trim().toLowerCase();
+			if (v === "true" || v === "1") return true;
+			if (v === "false" || v === "0") return false;
+			return undefined;
+		}
 		default:
 			return raw;
 	}

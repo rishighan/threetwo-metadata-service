@@ -146,5 +146,33 @@ describe("Test 'comicvine' service settings integration", () => {
 			expect(errSpy).toHaveBeenCalled();
 			expect(logged()).not.toContain(KEY);
 		});
+
+		it("volumeBasedSearch rethrows a sanitized error without config/url/api_key", async () => {
+			const orig = service.fetchVolumesFromCV;
+			const raw: any = axiosErr();
+			raw.message = `Request failed for https://cv/api/volumes?api_key=${KEY}&x=1`;
+			raw.code = "ERR_BAD_REQUEST";
+			service.fetchVolumesFromCV = jest.fn().mockRejectedValue(raw);
+			let caught: any;
+			try {
+				await broker.call("comicvine.volumeBasedSearch", {
+					scorerConfiguration: { searchParams: { name: "x", year: "2000" } },
+					rawFileDetails: {},
+				});
+			} catch (e) {
+				caught = e;
+			} finally {
+				service.fetchVolumesFromCV = orig;
+			}
+			expect(caught).toBeDefined();
+			const dump = JSON.stringify({ ...caught, message: caught.message, stack: caught.stack, data: caught.data });
+			expect(dump).not.toContain(KEY);
+			expect(caught.config).toBeUndefined();
+			expect(caught.request).toBeUndefined();
+			expect(caught.response).toBeUndefined();
+			expect(caught.code).toBe("ERR_BAD_REQUEST");
+			expect(caught.status ?? caught.data?.status).toBe(401);
+			expect(caught.message).toContain("Request failed");
+		});
 	});
 });
