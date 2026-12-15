@@ -162,6 +162,24 @@ export const typeDefs = gql`
 		pulls: Int
 		potw: Int
 		publicationDate: String
+		"True for a variant cover (LoCG link has ?variant=<id>, or variant words after #<issue>)"
+		isVariant: Boolean
+		"cover | incentive | virgin | foil | newsstand | reprint | other"
+		variantKind: String
+		"Title text after #<issue>, e.g. 'Cover D 1:25 Sid Kotian Variant'"
+		variantLabel: String
+		"LoCG variant id from ?variant=<id>"
+		variantId: String
+		"Incentive ratio such as '1:25', when the title has one"
+		incentiveRatio: String
+		"Issue grouping key shared by an issue and its variants: locg:<comicId> or title:<series #issue>"
+		parentKey: String
+		"high (from the LoCG URL) | medium (title words) | low (no signal)"
+		variantConfidence: String
+		"Number of variants of this issue in the whole week"
+		variantCount: Int
+		"Only with groupVariants: the variants folded under this primary cover"
+		variants: [MetadataPullListItem!]
 	}
 
 	# Paginated pull list response
@@ -592,6 +610,8 @@ export const typeDefs = gql`
 		startDate: String!
 		currentPage: Int!
 		pageSize: Int!
+		"Paginate by issue: one primary cover per issue, its variants in 'variants'. Default false."
+		groupVariants: Boolean
 	}
 
 	# Metron fetch resource input (legacy)

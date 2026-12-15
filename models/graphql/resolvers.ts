@@ -132,22 +132,33 @@ export const resolvers = {
 				startDate: input.startDate,
 				currentPage: input.currentPage.toString(),
 				pageSize: input.pageSize.toString(),
+				groupVariants: input.groupVariants === true,
 			});
 
 			// Transform LOCG response to match GraphQL schema
+			const toItem = (item: any): any => ({
+				name: item.issueName,
+				publisher: item.publisher,
+				url: item.issueUrl,
+				cover: item.coverImageUrl,
+				description: item.description || null,
+				price: item.price || null,
+				rating: item.rating || null,
+				pulls: item.pulls || null,
+				potw: item.potw || null,
+				publicationDate: item.publicationDate || null,
+				isVariant: item.isVariant ?? null,
+				variantKind: item.variantKind ?? null,
+				variantLabel: item.variantLabel ?? null,
+				variantId: item.variantId ?? null,
+				incentiveRatio: item.incentiveRatio ?? null,
+				parentKey: item.parentKey ?? null,
+				variantConfidence: item.confidence ?? null,
+				variantCount: item.variantCount ?? null,
+				variants: Array.isArray(item.variants) ? item.variants.map(toItem) : null,
+			});
 			return {
-				result: locgResponse.result.map((item: any) => ({
-					name: item.issueName,
-					publisher: item.publisher,
-					url: item.issueUrl,
-					cover: item.coverImageUrl,
-					description: item.description || null,
-					price: item.price || null,
-					rating: item.rating || null,
-					pulls: item.pulls || null,
-					potw: item.potw || null,
-					publicationDate: item.publicationDate || null,
-				})),
+				result: locgResponse.result.map(toItem),
 				meta: locgResponse.meta,
 			};
 		},

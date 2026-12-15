@@ -96,6 +96,33 @@ describe("Test 'comicvine' service settings integration", () => {
 		expect(mocked.mock.calls[0][1]).toEqual({ useTor: true, torProxy: "socks5://h:9050" });
 		expect(getMock.mock.calls.filter(c => c[0] === "network.tor.proxy")).toHaveLength(1);
 	});
+	describe("getWeeklyPullList variant classification", () => {
+		const week = [
+			{ issueName: "A #1", issueUrl: "/comic/1/a-1" },
+			{ issueName: "A #1 Cover B X Variant", issueUrl: "/comic/1/a-1?variant=11" },
+			{ issueName: "A #1 1:25 Y Variant", issueUrl: "/comic/1/a-1?variant=12" },
+			{ issueName: "B #2", issueUrl: "/comic/2/b-2" },
+			{ issueName: "C #3", issueUrl: "/comic/3/c-3" },
+		];
+		beforeEach(() => (scraping.getWeeklyPullList as jest.Mock).mockResolvedValue(week));
+
+		it("default: same items and order, with variant fields added", async () => {
+			const res: any = await broker.call("comicvine.getWeeklyPullList", { startDate: "d", currentPage: "1", pageSize: "3" });
+			expect(res.result.map((i: any) => i.issueName)).toEqual(["A #1", "A #1 Cover B X Variant", "A #1 1:25 Y Variant"]);
+			expect(res.result[0]).toMatchObject({ isVariant: false, parentKey: "locg:1", variantCount: 2 });
+			expect(res.result[2]).toMatchObject({ isVariant: true, variantKind: "incentive", incentiveRatio: "1:25" });
+			expect(res.result[0]).not.toHaveProperty("variants");
+		});
+
+		it("groupVariants: paginates issues, variants folded under the primary", async () => {
+			const res: any = await broker.call("comicvine.getWeeklyPullList", {
+				startDate: "d", currentPage: "1", pageSize: "3", groupVariants: true,
+			});
+			expect(res.result.map((i: any) => i.issueName)).toEqual(["A #1", "B #2", "C #3"]);
+			expect(res.result[0].variants.map((v: any) => v.variantId)).toEqual(["11", "12"]);
+			expect(res.result[1].variants).toEqual([]);
+		});
+	});
 	describe("error logs never carry the api key", () => {
 		const KEY = "CV_SECRET_KEY";
 		const axiosErr = () =>

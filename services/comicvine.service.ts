@@ -5,6 +5,7 @@ import axios from "axios";
 import { isNil } from "lodash";
 import { matchScorer, rankVolumes } from "../utils/searchmatchscorer.utils";
 import { getWeeklyPullList } from "../utils/scraping.utils";
+import { annotatePullList, groupPullListByIssue } from "../utils/locg.variant.utils";
 import SettingsMixin from "../mixins/settings.mixin";
 const { calculateLimitAndOffset, paginate } = require("paginate-info");
 const { MoleculerError } = require("moleculer").Errors;
@@ -177,9 +178,10 @@ export default class ComicVineService extends Service {
 							startDate: string;
 							currentPage: string;
 							pageSize: string;
+							groupVariants?: boolean;
 						}>
 					) => {
-						const { currentPage, pageSize, startDate } = ctx.params;
+						const { currentPage, pageSize, startDate, groupVariants } = ctx.params;
 						console.log(`date for the pull list: ${startDate}`);
 						const { limit, offset } = calculateLimitAndOffset(
 							parseInt(currentPage, 10),
@@ -196,7 +198,13 @@ export default class ComicVineService extends Service {
 								torProxy: await self.cfg.get("network.tor.proxy"),
 							};
 						}
-						const issues = await getWeeklyPullList(url, self.torOpts);
+						const scraped = await getWeeklyPullList(url, self.torOpts);
+						// Additive: every item gains variant fields; order unchanged. With
+						// groupVariants the page counts issues and each carries its variants.
+						const annotated = annotatePullList(scraped);
+						const issues = groupVariants === true || String(groupVariants) === "true"
+							? groupPullListByIssue(annotated).map(g => ({ ...g.primary, variants: g.variants }))
+							: annotated;
 
 						const count = issues.length;
 						const paginatedData = issues.slice(
