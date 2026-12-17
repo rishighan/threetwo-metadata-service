@@ -828,7 +828,8 @@ export default class ComicVineService extends Service {
 							output
 						);
 					} else {
-						return [...output];
+						// This page is past the floored total but still holds the remainder.
+						return [...output, ...data.results];
 					}
 				},
 			},
