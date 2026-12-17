@@ -45,11 +45,18 @@ describe("search.query", () => {
 		expect(res.hits.map((h: any) => h.ids.comicvine)).toEqual([359434, 42721, 403215]);
 	});
 
-	it("searches Metron and GCD by the parsed series title, page from offset", async () => {
-		await broker.call("search.query", { q: "Batman #12", kind: "series", limit: 10, offset: 20 });
+	it("searches Metron and GCD by the parsed series title, passing page N to every source", async () => {
+		await broker.call("search.query", { q: "Batman #12", kind: "series", limit: 10, page: 3 });
 		expect(metronSearch).toHaveBeenCalledWith({ name: "Batman", page: 3 });
 		expect(gcdSearch).toHaveBeenCalledWith({ name: "Batman", page: 3, limit: 10 });
-		expect(cvSearchAction).toHaveBeenCalledWith(expect.objectContaining({ resources: "volume" }));
+		expect(cvSearchAction).toHaveBeenCalledWith(expect.objectContaining({ resources: "volume", limit: 10, page: 3 }));
+	});
+
+	it("keeps every hit of a Metron page, even past limit", async () => {
+		const series = (id: number) => ({ id, name: `Batman ${id}`, year_began: 2000, publisher: { id: 1, name: "DC" }, resource_url: `m${id}` });
+		metronSearch.mockResolvedValue({ count: 3, results: [series(1), series(2), series(3)] });
+		const res: any = await broker.call("search.query", { q: "Batman", kind: "series", limit: 1, sources: ["metron"] });
+		expect(res.hits).toHaveLength(3);
 	});
 
 	it("filters by kind and skips series-only sources for issue searches", async () => {
@@ -91,14 +98,15 @@ describe("search.query", () => {
 			[{ q: "x", sources: [] }],
 			[{ q: "x", limit: 51 }],
 			[{ q: "x", limit: 0 }],
-			[{ q: "x", offset: -1 }],
-			[{ q: "x", offset: 501 }],
+			[{ q: "x", page: 0 }],
+			[{ q: "x", page: 51 }],
+			[{ q: "x", page: 1.5 }],
 		])("rejects %j", async (params) => {
 			await expect(broker.call("search.query", params)).rejects.toBeInstanceOf(Errors.ValidationError);
 		});
 
 		it("accepts a 200-char query and string numbers", async () => {
-			await expect(broker.call("search.query", { q: "x".repeat(200), limit: "5", offset: "0", sources: ["gcd"] })).resolves.toBeDefined();
+			await expect(broker.call("search.query", { q: "x".repeat(200), limit: "5", page: "2", sources: ["gcd"] })).resolves.toBeDefined();
 		});
 	});
 });

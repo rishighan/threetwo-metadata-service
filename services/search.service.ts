@@ -5,7 +5,7 @@ import SettingsMixin from "../mixins/settings.mixin";
 import { Hit, Kind, KINDS, Source, SOURCES, fanOut, mergeHits, parseQuery, rank } from "../utils/search.utils";
 import { normaliseComicVine, normaliseGcdSeries, normaliseMetronSeries } from "../utils/search.normalise";
 
-interface QueryParams { q: string; kind: Kind; sources?: Source[]; limit: number; offset: number }
+interface QueryParams { q: string; kind: Kind; sources?: Source[]; limit: number; page: number }
 interface SourceRequest { q: string; title: string; kind: Kind; limit: number; page: number }
 type Adapter = (ctx: Context, cfg: { get(key: string): Promise<unknown> }, r: SourceRequest) => Promise<Hit[]>;
 
@@ -26,7 +26,7 @@ const ADAPTERS: Record<Source, Adapter> = {
 	},
 	// Metron and GCD only search series by name.
 	metron: async (ctx, _cfg, r) => seriesOnly(r.kind)
-		? normaliseMetronSeries(await ctx.call("v1.metron.searchSeries", { name: r.title, page: r.page })).slice(0, r.limit)
+		? normaliseMetronSeries(await ctx.call("v1.metron.searchSeries", { name: r.title, page: r.page }))
 		: [],
 	gcd: async (ctx, _cfg, r) => seriesOnly(r.kind)
 		? normaliseGcdSeries(await ctx.call("v1.gcd.searchSeries", { name: r.title, page: r.page, limit: r.limit }))
@@ -36,6 +36,8 @@ const ADAPTERS: Record<Source, Adapter> = {
 /**
  * search.query: stateless fan-out over the metadata sources. Broker-only (core calls it);
  * not on the /api gateway whitelist.
+ * Paging: `page` N is the union of page N of every source. `limit` is per source (Metron
+ * ignores it and uses its own page size). kind "trade" filters after fetching, so a page can be short.
  */
 export default class SearchService extends Service<{ sourceTimeoutMs: number }> {
 	public constructor(public broker: ServiceBroker) {
@@ -52,13 +54,12 @@ export default class SearchService extends Service<{ sourceTimeoutMs: number }> 
 						kind: { type: "enum", values: [...KINDS], optional: true, default: "all" },
 						sources: { type: "array", optional: true, min: 1, items: { type: "enum", values: [...SOURCES] } },
 						limit: { type: "number", integer: true, min: 1, max: 50, optional: true, default: 20, convert: true },
-						offset: { type: "number", integer: true, min: 0, max: 500, optional: true, default: 0, convert: true },
+						page: { type: "number", integer: true, min: 1, max: 50, optional: true, default: 1, convert: true },
 					},
 					handler: async (ctx: Context<QueryParams>) => {
-						const { q, kind, limit, offset } = ctx.params;
+						const { q, kind, limit, page } = ctx.params;
 						const sources = [...new Set(ctx.params.sources ?? SOURCES)];
-						// limit and page apply per source
-						const r: SourceRequest = { q, title: parseQuery(q).title || q, kind, limit, page: Math.floor(offset / limit) + 1 };
+						const r: SourceRequest = { q, title: parseQuery(q).title || q, kind, limit, page };
 						const run: Partial<Record<Source, () => Promise<Hit[]>>> = {};
 						for (const s of sources) run[s] = () => ADAPTERS[s](ctx, (this as any).cfg, r);
 						const { hits, status } = await fanOut(run, this.settings.sourceTimeoutMs);
