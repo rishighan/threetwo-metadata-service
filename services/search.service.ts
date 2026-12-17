@@ -7,30 +7,27 @@ import { normaliseComicVine, normaliseGcdSeries, normaliseMetronSeries } from ".
 
 interface QueryParams { q: string; kind: Kind; sources?: Source[]; limit: number; page: number }
 interface SourceRequest { q: string; title: string; kind: Kind; limit: number; page: number }
-type Adapter = (ctx: Context, cfg: { get(key: string): Promise<unknown> }, r: SourceRequest) => Promise<Hit[]>;
+type Call = (action: string, params: object) => Promise<any>;
+type Adapter = (call: Call, cfg: { get(key: string): Promise<unknown> }, r: SourceRequest) => Promise<Hit[]>;
 
 const CV_FIELDS = "id,name,resource_type,issue_number,cover_date,start_year,publisher,image,volume,site_detail_url";
 const CV_RESOURCES: Record<Kind, string> = { issue: "issue", trade: "issue", series: "volume", all: "issue,volume" };
-const seriesOnly = (k: Kind) => k === "series" || k === "all";
+// Metron and GCD only search series by name: not applicable to issue/trade searches.
+const applies = (s: Source, k: Kind) => s === "comicvine" || k === "series" || k === "all";
 const unconfigured = () => Object.assign(new Error("not configured"), { code: "SOURCE_UNCONFIGURED" });
 
 /** One adapter per source: call the existing action over the broker, normalise its response. */
 const ADAPTERS: Record<Source, Adapter> = {
-	comicvine: async (ctx, cfg, r) => {
+	comicvine: async (call, cfg, r) => {
 		if (!(await cfg.get("sources.comicvine.apiKey"))) throw unconfigured();
-		const data: any = await ctx.call("comicvine.search", {
+		const data = await call("comicvine.search", {
 			query: r.q, resources: CV_RESOURCES[r.kind], format: "json", field_list: CV_FIELDS, limit: r.limit, page: r.page,
 		});
 		if (data?.status_code !== 1) throw new Error(`ComicVine status_code ${data?.status_code}`);
 		return normaliseComicVine(data);
 	},
-	// Metron and GCD only search series by name.
-	metron: async (ctx, _cfg, r) => seriesOnly(r.kind)
-		? normaliseMetronSeries(await ctx.call("v1.metron.searchSeries", { name: r.title, page: r.page }))
-		: [],
-	gcd: async (ctx, _cfg, r) => seriesOnly(r.kind)
-		? normaliseGcdSeries(await ctx.call("v1.gcd.searchSeries", { name: r.title, page: r.page, limit: r.limit }))
-		: [],
+	metron: async (call, _cfg, r) => normaliseMetronSeries(await call("v1.metron.searchSeries", { name: r.title, page: r.page })),
+	gcd: async (call, _cfg, r) => normaliseGcdSeries(await call("v1.gcd.searchSeries", { name: r.title, page: r.page, limit: r.limit })),
 };
 
 /**
@@ -58,11 +55,13 @@ export default class SearchService extends Service<{ sourceTimeoutMs: number }> 
 					},
 					handler: async (ctx: Context<QueryParams>) => {
 						const { q, kind, limit, page } = ctx.params;
-						const sources = [...new Set(ctx.params.sources ?? SOURCES)];
+						const sources = [...new Set(ctx.params.sources ?? SOURCES)].filter((s) => applies(s, kind));
 						const r: SourceRequest = { q, title: parseQuery(q).title || q, kind, limit, page };
 						const run: Partial<Record<Source, () => Promise<Hit[]>>> = {};
-						for (const s of sources) run[s] = () => ADAPTERS[s](ctx, (this as any).cfg, r);
-						const { hits, status } = await fanOut(run, this.settings.sourceTimeoutMs);
+						const timeout = this.settings.sourceTimeoutMs;
+						const call: Call = (action, params) => ctx.call(action, params, { timeout });
+						for (const s of sources) run[s] = () => ADAPTERS[s](call, (this as any).cfg, r);
+						const { hits, status } = await fanOut(run, timeout);
 						const wanted = hits.filter((h) => kind === "all" || h.format === kind);
 						return { hits: rank(mergeHits(wanted), q), status };
 					},

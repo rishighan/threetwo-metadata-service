@@ -36,7 +36,7 @@ describe("normaliseComicVine", () => {
 
 	it("keeps the issue number a string and tolerates missing fields", () => {
 		const [h] = normaliseComicVine({ results: [{ id: 1, resource_type: "issue", issue_number: 5 }] });
-		expect(h).toMatchObject({ issueNumber: "5", year: undefined, volume: undefined, title: undefined });
+		expect(h).toMatchObject({ issueNumber: "5", year: undefined, volume: undefined, title: "" });
 		expect(normaliseComicVine({} as any)).toEqual([]);
 	});
 });

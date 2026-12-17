@@ -20,7 +20,7 @@ function cvHit(r: any): Hit | undefined {
 	return {
 		...base,
 		kind: "issue",
-		title: r.name || r.volume?.name,
+		title: r.name || r.volume?.name || "",
 		issueNumber: r.issue_number == null ? undefined : String(r.issue_number),
 		coverDate: r.cover_date ?? undefined,
 		year: yearOf(r.cover_date),

@@ -16,7 +16,11 @@ describe("search.query", () => {
 	const gcdSearch = jest.fn();
 	broker.createService({ name: "comicvine", actions: { search: (ctx: any) => cvSearchAction(ctx.params) } });
 	broker.createService({ name: "metron", version: 1, actions: { searchSeries: (ctx: any) => metronSearch(ctx.params) } });
-	broker.createService({ name: "gcd", version: 1, actions: { searchSeries: (ctx: any) => gcdSearch(ctx.params) } });
+	let gcdCallTimeout: number;
+	broker.createService({
+		name: "gcd", version: 1,
+		actions: { searchSeries: (ctx: any) => { gcdCallTimeout = ctx.options.timeout; return gcdSearch(ctx.params); } },
+	});
 	const cfgGet = jest.fn();
 
 	beforeAll(async () => {
@@ -59,11 +63,16 @@ describe("search.query", () => {
 		expect(res.hits).toHaveLength(3);
 	});
 
-	it("filters by kind and skips series-only sources for issue searches", async () => {
+	it("filters by kind and leaves series-only sources out of issue/trade searches", async () => {
 		const res: any = await broker.call("search.query", { q: "Batman", kind: "trade" });
 		expect(res.hits.map((h: any) => h.ids.comicvine)).toEqual([403215]);
 		expect(metronSearch).not.toHaveBeenCalled();
-		expect(res.status).toEqual({ comicvine: "ok", metron: "ok", gcd: "ok" });
+		expect(res.status).toEqual({ comicvine: "ok" });
+	});
+
+	it("passes the source timeout to the broker call", async () => {
+		await broker.call("search.query", { q: "Batman", sources: ["gcd"] });
+		expect(gcdCallTimeout).toBe(50);
 	});
 
 	it("keeps the other hits when one source rejects and one times out", async () => {

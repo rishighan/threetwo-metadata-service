@@ -14,6 +14,13 @@ describe("parseQuery", () => {
 		["Batman #012 (2011)", { title: "Batman", number: "012", year: 2011 }],
 		["Batman 2011", { title: "Batman", year: 2011 }],
 		["2000 AD", { title: "2000 AD" }],
+		["Batman #0", { title: "Batman", number: "0" }],
+		["Batman #1/2", { title: "Batman", number: "1/2" }],
+		["Batman #-1", { title: "Batman", number: "-1" }],
+		["Spider-Man 2099", { title: "Spider-Man 2099" }],
+		["Spider-Man 2099 #1", { title: "Spider-Man 2099", number: "1" }],
+		["Action Comics (1999)", { title: "Action Comics", year: 1999 }],
+		["1984", { title: "1984" }],
 	])("%s", (q, expected) => expect(parseQuery(q)).toEqual(expected));
 });
 
@@ -134,6 +141,7 @@ describe("fanOut", () => {
 		}, 8000);
 		await jest.advanceTimersByTimeAsync(8000);
 		const { hits, status } = await pending;
+		expect(jest.getTimerCount()).toBe(0);
 		expect(hits).toEqual([hit({})]);
 		expect(status).toEqual({ comicvine: "ok", metron: "error", gcd: "timeout" });
 	});
@@ -147,6 +155,7 @@ describe("fanOut", () => {
 describe("statusOf", () => {
 	it.each([
 		[new SourceTimeoutError("t"), "timeout"],
+		[{ code: 504, type: "REQUEST_TIMEOUT" }, "timeout"],
 		[{ code: "SOURCE_UNCONFIGURED" }, "unconfigured"],
 		[{ code: "METRON_AUTH_MISSING" }, "unconfigured"],
 		[{ code: "GCD_NOT_CONFIGURED" }, "unconfigured"],

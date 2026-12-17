@@ -36,18 +36,26 @@ export const norm = (s = ""): string =>
 /** "012" -> "12"; "1.5" and "1A" keep their tail. */
 export const normNumber = (s = ""): string => s.trim().toLowerCase().replace(/^0+(?=\d)/, "");
 
-/** Splits "Batman #12 (2011)" into title, issue number and year. */
+const cut = (s: string, m: RegExpMatchArray): string => (s.slice(0, m.index) + s.slice(m.index + m[0].length)).trim();
+
+/**
+ * Splits "Batman #12 (2011)" into title, issue number and year. A trailing "(YYYY)" is a year;
+ * a bare trailing YYYY is a year only with no #N, a title before it, and not in the future
+ * ("Spider-Man 2099" keeps its title). Without #N, a trailing 1-3 digit number is the issue.
+ */
 export function parseQuery(q: string): { title: string; number?: string; year?: number } {
-	let rest = q;
-	const year = rest.match(/\(?\b((?:19|20)\d{2})\b\)?\s*$/);
-	if (year) rest = rest.slice(0, year.index);
-	const number = rest.match(/#\s*(\d+[a-z0-9.]*)/i) ?? rest.match(/\s(\d{1,4}[a-z]?)\s*$/i);
-	if (number) rest = rest.slice(0, number.index) + rest.slice(number.index + number[0].length);
-	return {
-		title: rest.trim(),
-		...(number && { number: number[1] }),
-		...(year && { year: Number(year[1]) }),
-	};
+	let rest = q.trim();
+	let year: number | undefined;
+	const paren = rest.match(/\(((?:19|20)\d{2})\)$/);
+	if (paren) [year, rest] = [Number(paren[1]), cut(rest, paren)];
+	const hash = rest.match(/#\s*(-?\d+(?:[./]\d+)?[a-z]*)/i);
+	if (hash) rest = cut(rest, hash);
+	const bare = !year && !hash && rest.match(/\s((?:19|20)\d{2})$/);
+	if (bare && Number(bare[1]) <= new Date().getFullYear() + 1) [year, rest] = [Number(bare[1]), cut(rest, bare)];
+	const trailing = !hash && rest.match(/\s(\d{1,3}[a-z]?)$/i);
+	if (trailing) rest = cut(rest, trailing);
+	const number = hash ? hash[1] : trailing ? trailing[1] : undefined;
+	return { title: rest, ...(number !== undefined && { number }), ...(year && { year }) };
 }
 
 /** "series" for a series hit; "trade" when the name says it is a collected edition. */
@@ -122,7 +130,7 @@ export class SourceTimeoutError extends Error {
 
 const UNCONFIGURED = ["SOURCE_UNCONFIGURED", "METRON_AUTH_MISSING", "GCD_NOT_CONFIGURED", "SERVICE_NOT_FOUND"];
 export const statusOf = (err: any): SourceStatus =>
-	err instanceof SourceTimeoutError ? "timeout"
+	err instanceof SourceTimeoutError || err?.type === "REQUEST_TIMEOUT" ? "timeout"
 		: UNCONFIGURED.includes(err?.code) || UNCONFIGURED.includes(err?.type) ? "unconfigured" : "error";
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
