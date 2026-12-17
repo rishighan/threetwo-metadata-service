@@ -165,19 +165,24 @@ export const rankVolumes = (volumes: any, scorerConfiguration: any) => {
 	return rankedVolumes.filter((item: any) => !isNil(item));
 };
 
+/** Temp file name for a candidate cover: no path separators survive, so it cannot leave the temp dir. */
+export const safeTempFileName = (id: unknown, name: unknown): string =>
+	`${id}_${path.basename(String(name))}.jpg`.replace(/[^\w.-]/g, "_");
+
+const IMAGE_TIMEOUT_MS = 15000;
+
 const calculateLevenshteinDistance = async (match: any, rawFileDetails: any) =>
 	new Promise(resolve => {
-		https.get(match.image.small_url, (response: any) => {
+		const request = https.get(match.image.small_url, (response: any) => {
 			console.log(rawFileDetails.cover.filePath);
-			const fileName = match.id + "_" + rawFileDetails.name + ".jpg";
+			const fileName = safeTempFileName(match.id, rawFileDetails.name);
 			// Ensure the `temporary` directory exists
 			const tempDir = path.join(`${process.env.USERDATA_DIRECTORY}`, "temporary");
 			if (!existsSync(tempDir)) {
 				mkdirSync(tempDir, { recursive: true });
 			}
-			const file = createWriteStream(
-				`${process.env.USERDATA_DIRECTORY}/temporary/${fileName}`
-			);
+			const file = createWriteStream(path.join(tempDir, fileName));
+			file.on("error", () => resolve(match));
 			const fileStream = response.pipe(file);
 			fileStream.on("finish", async () => {
 				try {
@@ -196,7 +201,7 @@ const calculateLevenshteinDistance = async (match: any, rawFileDetails: any) =>
 					// 2. hash of the cover of the potential match
 					const hash2 = await imghash.hash(
 						path.resolve(
-							`${process.env.USERDATA_DIRECTORY}/temporary/${fileName}`
+							path.join(tempDir, fileName)
 						)
 					);
 					if (!isUndefined(hash1) && !isUndefined(hash2)) {
@@ -220,4 +225,6 @@ const calculateLevenshteinDistance = async (match: any, rawFileDetails: any) =>
 				}
 			});
 		});
+		request.setTimeout(IMAGE_TIMEOUT_MS, () => request.destroy());
+		request.on("error", () => resolve(match));
 	});
