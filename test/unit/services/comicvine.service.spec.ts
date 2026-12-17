@@ -151,7 +151,7 @@ describe("Test 'comicvine' service settings integration", () => {
 
 		it("getStoryArcs logs only message and status", async () => {
 			(mockedAxios as unknown as jest.Mock).mockRejectedValueOnce(axiosErr());
-			await broker.call("comicvine.getStoryArcs", { volumeUrl: "https://cv/volume/1/", volumeId: 1 });
+			await broker.call("comicvine.getStoryArcs", { volumeUrl: "https://comicvine.gamespot.com/api/volume/4050-1/", volumeId: 1 });
 			expect(errSpy).toHaveBeenCalled();
 			expect(logged()).not.toContain(KEY);
 			expect(logged()).toContain("401");

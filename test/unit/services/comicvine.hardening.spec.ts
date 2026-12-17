@@ -32,4 +32,37 @@ describe("comicvine hardening", () => {
 		expect(out).toHaveLength(250);
 		expect(out[249]).toBe("p3-49");
 	});
+
+	describe("caller-supplied volume URL", () => {
+		const good = "https://comicvine.gamespot.com/api/volume/4050-1234/";
+		const bad = [
+			"https://attacker.example/api/volume/4050-1/",
+			"http://comicvine.gamespot.com/api/volume/4050-1/",
+			"https://comicvine.gamespot.com.evil.io/api/volume/4050-1/",
+			"https://comicvine.gamespot.com@evil.io/api/volume/4050-1/",
+			"https://comicvine.gamespot.com/other/path",
+			"not a url",
+		];
+
+		it.each(["getVolumes", "getStoryArcs"])("%s sends the key only to the ComicVine API host", async action => {
+			mockedAxios.request.mockResolvedValue({ data: { results: { issues: [] } } } as any);
+			(mockedAxios as any).mockResolvedValue({ data: { results: { issues: [] } } });
+			const param = { volumeURI: good, volumeUrl: good, fieldList: "id", volumeId: 1 };
+			await broker.call(`comicvine.${action}`, param);
+			const call: any = (action === "getVolumes" ? mockedAxios.request : (mockedAxios as any)).mock.calls[0][0];
+			expect(call.url).toBe(good);
+			expect(call.url).not.toContain("api_key");
+			expect(call.params.api_key).toBe("KEY");
+		});
+
+		it.each(["getVolumes", "getStoryArcs"])("%s rejects any other host without calling out", async action => {
+			for (const u of bad) {
+				await expect(
+					broker.call(`comicvine.${action}`, { volumeURI: u, volumeUrl: u, fieldList: "id", volumeId: 1 })
+				).rejects.toThrow("Invalid ComicVine URL");
+			}
+			expect(mockedAxios.request).not.toHaveBeenCalled();
+			expect(mockedAxios).not.toHaveBeenCalled();
+		});
+	});
 });

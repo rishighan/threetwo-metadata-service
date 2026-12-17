@@ -6,6 +6,7 @@ import { isNil } from "lodash";
 import { matchScorer, rankVolumes } from "../utils/searchmatchscorer.utils";
 import { getWeeklyPullList } from "../utils/scraping.utils";
 import { annotatePullList, groupPullListByIssue } from "../utils/locg.variant.utils";
+import { toComicVineApiUrl } from "../utils/comicvine.url.utils";
 import SettingsMixin from "../mixins/settings.mixin";
 const { calculateLimitAndOffset, paginate } = require("paginate-info");
 const { MoleculerError } = require("moleculer").Errors;
@@ -119,11 +120,10 @@ export default class ComicVineService extends Service {
 					) => {
 						const { volumeURI, fieldList } = ctx.params;
 						const response = await axios.request({
-							url:
-								volumeURI +
-								"?api_key=" +
-								(await (this as any).cfg.get("sources.comicvine.apiKey")),
+							url: toComicVineApiUrl(volumeURI),
 							params: {
+								// eslint-disable-next-line camelcase
+								api_key: await (this as any).cfg.get("sources.comicvine.apiKey"),
 								format: "json",
 								// eslint-disable-next-line camelcase
 								field_list: fieldList,
@@ -598,14 +598,14 @@ export default class ComicVineService extends Service {
 						ctx: Context<{ volumeUrl: string; volumeId: number }>
 					) => {
 						const { volumeUrl, volumeId } = ctx.params;
+						const safeVolumeUrl = toComicVineApiUrl(volumeUrl);
 						try {
 							const volumeResponse = await axios({
-								url:
-									volumeUrl +
-									"?api_key=" +
-									(await (this as any).cfg.get("sources.comicvine.apiKey")),
+								url: safeVolumeUrl,
 								method: "GET",
 								params: {
+									// eslint-disable-next-line camelcase
+									api_key: await (this as any).cfg.get("sources.comicvine.apiKey"),
 									limit: "100",
 									format: "json",
 									resources: "volumes",
