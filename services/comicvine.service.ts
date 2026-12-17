@@ -96,17 +96,13 @@ export default class ComicVineService extends Service {
 							resources: string;
 						}>
 					) => {
-						const response = await axios.request({
-							url:
-								CV_BASE_URL +
-								"search" +
-								"?api_key=" +
-								(await (this as any).cfg.get("sources.comicvine.apiKey")),
-							params: ctx.params,
-							headers: { Accept: "application/json" },
-						});
-						const { data } = response;
-						return data;
+						const url = CV_BASE_URL + "search?api_key=" + (await (this as any).cfg.get("sources.comicvine.apiKey"));
+						try {
+							const { data } = await axios.request({ url, params: ctx.params, headers: { Accept: "application/json" } });
+							return data;
+						} catch (e) {
+							throw sanitizeError(e); // axios errors carry the key in config.url
+						}
 					},
 				},
 				getVolumes: {

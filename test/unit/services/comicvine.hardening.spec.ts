@@ -33,6 +33,18 @@ describe("comicvine hardening", () => {
 		expect(out[249]).toBe("p3-49");
 	});
 
+	it("comicvine.search rethrows a sanitized error that never carries the key", async () => {
+		const err: any = new Error("failed https://comicvine.gamespot.com/api/search?api_key=FAKEKEY123&query=x");
+		err.config = { url: "https://comicvine.gamespot.com/api/search?api_key=FAKEKEY123" };
+		err.stack = `Error: api_key=FAKEKEY123\n    at x`;
+		err.response = { status: 502, config: err.config };
+		mockedAxios.request.mockRejectedValueOnce(err);
+		const thrown: any = await broker.call("comicvine.search", { query: "x" }).catch((e) => e);
+		expect(thrown.config).toBeUndefined();
+		for (const text of [JSON.stringify(thrown), thrown.message, thrown.stack]) expect(text).not.toContain("FAKEKEY123");
+		expect(thrown.status).toBe(502);
+	});
+
 	describe("caller-supplied volume URL", () => {
 		const good = "https://comicvine.gamespot.com/api/volume/4050-1234/";
 		const bad = [
