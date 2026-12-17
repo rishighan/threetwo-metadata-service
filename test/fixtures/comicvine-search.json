@@ -1,0 +1,71 @@
+{
+	"error": "OK",
+	"limit": 10,
+	"offset": 0,
+	"number_of_page_results": 4,
+	"number_of_total_results": 4,
+	"status_code": 1,
+	"results": [
+		{
+			"cover_date": "2012-10-31",
+			"id": 359434,
+			"image": {
+				"original_url": "https://comicvine.gamespot.com/a/uploads/original/6/67663/2563012-batman12.jpg",
+				"small_url": "https://comicvine.gamespot.com/a/uploads/scale_small/6/67663/2563012-batman12.jpg",
+				"thumb_url": "https://comicvine.gamespot.com/a/uploads/scale_avatar/6/67663/2563012-batman12.jpg"
+			},
+			"issue_number": "12",
+			"name": "Ghost in the Machine",
+			"resource_type": "issue",
+			"site_detail_url": "https://comicvine.gamespot.com/batman-12-ghost-in-the-machine/4000-359434/",
+			"volume": {
+				"api_detail_url": "https://comicvine.gamespot.com/api/volume/4050-42721/",
+				"id": 42721,
+				"name": "Batman",
+				"site_detail_url": "https://comicvine.gamespot.com/batman/4050-42721/"
+			}
+		},
+		{
+			"id": 42721,
+			"image": {
+				"small_url": "https://comicvine.gamespot.com/a/uploads/scale_small/6/67663/2563001-batman1.jpg"
+			},
+			"name": "Batman",
+			"publisher": {
+				"api_detail_url": "https://comicvine.gamespot.com/api/publisher/4010-10/",
+				"id": 10,
+				"name": "DC Comics"
+			},
+			"resource_type": "volume",
+			"site_detail_url": "https://comicvine.gamespot.com/batman/4050-42721/",
+			"start_year": "2011"
+		},
+		{
+			"cover_date": "2013-05-01",
+			"id": 403215,
+			"image": {
+				"small_url": "https://comicvine.gamespot.com/a/uploads/scale_small/6/67663/3045012-court.jpg"
+			},
+			"issue_number": "1",
+			"name": "The Court of Owls",
+			"resource_type": "issue",
+			"site_detail_url": "https://comicvine.gamespot.com/batman-1-the-court-of-owls/4000-403215/",
+			"volume": {
+				"api_detail_url": "https://comicvine.gamespot.com/api/volume/4050-49997/",
+				"id": 49997,
+				"name": "Batman TPB",
+				"site_detail_url": "https://comicvine.gamespot.com/batman/4050-49997/"
+			}
+		},
+		{
+			"id": 1699,
+			"image": {
+				"small_url": "https://comicvine.gamespot.com/a/uploads/scale_small/11/111746/4697411-batman.jpg"
+			},
+			"name": "Batman",
+			"resource_type": "character",
+			"site_detail_url": "https://comicvine.gamespot.com/batman/4005-1699/"
+		}
+	],
+	"version": "1.0"
+}
