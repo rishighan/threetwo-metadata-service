@@ -62,7 +62,7 @@ export default class SearchService extends Service<{ sourceTimeoutMs: number }> 
 						const call: Call = (action, params) => ctx.call(action, params, { timeout });
 						for (const s of sources) run[s] = () => ADAPTERS[s](call, (this as any).cfg, r);
 						const { hits, status } = await fanOut(run, timeout);
-						const wanted = hits.filter((h) => kind === "all" || h.format === kind);
+						const wanted = hits.filter((h) => h.title?.trim() && (kind === "all" || h.format === kind));
 						return { hits: rank(mergeHits(wanted), q), status };
 					},
 				},

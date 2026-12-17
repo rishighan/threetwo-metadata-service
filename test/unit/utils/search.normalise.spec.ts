@@ -56,6 +56,16 @@ describe("normaliseMetronSeries", () => {
 	});
 });
 
+describe("normaliseMetronSeries without a name", () => {
+	const base = { id: 7, year_began: 2016, publisher: { name: "DC" }, resource_url: "https://metron.cloud/series/x/" };
+	const title = (r: object) => normaliseMetronSeries({ results: [{ ...base, ...r }] } as any)[0].title;
+
+	it("falls back to sort_name, then to the series field", () => {
+		expect(title({ sort_name: "Batman" })).toBe("Batman");
+		expect(title({ series: "Batman (2016)" })).toBe("Batman (2016)");
+	});
+});
+
 describe("normaliseGcdSeries", () => {
 	it("maps a series and builds the comics.org url", () => {
 		const r: any = { id: 105, name: "Batman", yearBegan: 1940, publisher: { id: 54, name: "DC" } };

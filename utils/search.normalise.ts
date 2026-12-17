@@ -32,7 +32,7 @@ function cvHit(r: any): Hit | undefined {
 /** v1.metron.searchSeries response. */
 export const normaliseMetronSeries = (data: MetronSeriesSearchResult): Hit[] =>
 	(data?.results ?? []).map((r) => ({
-		source: "metron", kind: "series", ids: { metron: r.id }, title: r.name, year: r.year_began || undefined,
+		source: "metron", kind: "series", ids: { metron: r.id }, title: r.name || r.sort_name || (r as any).series, year: r.year_began || undefined,
 		publisher: r.publisher?.name, format: "series", image: r.image || undefined, url: r.resource_url, raw: { metron: r },
 	}));
 
