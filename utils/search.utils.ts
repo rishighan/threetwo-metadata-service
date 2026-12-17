@@ -29,8 +29,9 @@ export interface Hit {
 	possibleMatch?: string[]; // keys of near-miss hits from other sources (never merged)
 }
 
-/** Lowercase, punctuation to spaces, single spaces. */
-export const norm = (s = ""): string => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** Accents dropped, lowercase, anything but letters and digits (any script) to single spaces. */
+export const norm = (s = ""): string =>
+	s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /** "012" -> "12"; "1.5" and "1A" keep their tail. */
 export const normNumber = (s = ""): string => s.trim().toLowerCase().replace(/^0+(?=\d)/, "");
@@ -62,7 +63,7 @@ export function rank(hits: Hit[], q: string): Hit[] {
 	const p = parseQuery(q);
 	const title = norm(p.title);
 	const score = (h: Hit): number[] => [
-		norm(seriesName(h)) === title || norm(h.title) === title ? 1 : 0,
+		title && (norm(seriesName(h)) === title || norm(h.title) === title) ? 1 : 0,
 		p.number !== undefined && normNumber(h.issueNumber) === normNumber(p.number) ? 1 : 0,
 		p.year !== undefined && h.year === p.year ? 1 : 0,
 		-SOURCES.indexOf(h.source),
@@ -77,15 +78,19 @@ export function rank(hits: Hit[], q: string): Hit[] {
 }
 
 /**
- * "link" (same record): a shared source id, equal UPC or ISBN, or equal publisher + series +
- * issue number + year. "suggest" (near miss): same series and issue number only. Kinds never mix.
+ * "link" (same record): a shared source id; or, across different sources only, equal UPC or ISBN,
+ * or equal publisher + series + issue number + year. "suggest" (near miss, other source): same
+ * series and issue number only. Kinds never mix; an empty series name or issue number never matches.
  */
 export function sameHit(a: Hit, b: Hit): "link" | "suggest" | "none" {
 	if (a.kind !== b.kind) return "none";
 	if (SOURCES.some((s) => a.ids[s] !== undefined && a.ids[s] === b.ids[s])) return "link";
+	if (SOURCES.some((s) => a.ids[s] !== undefined && b.ids[s] !== undefined)) return "none"; // same source, different record
 	if ((a.upc && a.upc === b.upc) || (a.isbn && a.isbn === b.isbn)) return "link";
-	const sameSeries = norm(seriesName(a)) === norm(seriesName(b)) && normNumber(a.issueNumber) === normNumber(b.issueNumber);
-	if (!sameSeries) return "none";
+	const series = norm(seriesName(a));
+	const number = normNumber(a.issueNumber);
+	if (!series || (a.kind === "issue" && !number)) return "none";
+	if (series !== norm(seriesName(b)) || number !== normNumber(b.issueNumber)) return "none";
 	const full = a.publisher && a.year && norm(a.publisher) === norm(b.publisher) && a.year === b.year;
 	return full ? "link" : "suggest";
 }

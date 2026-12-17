@@ -31,6 +31,11 @@ describe("rank", () => {
 		expect(ids(rank(hs, "Batman"))).toEqual(["exact", "beyond"]);
 	});
 
+	it("ignores accents in the title match", () => {
+		const hs = [hit({ url: "other", title: "Pokemon Adventures" }), hit({ url: "poke", title: "Pokémon" })];
+		expect(ids(rank(hs, "Pokemon"))).toEqual(["poke", "other"]);
+	});
+
 	it("matches the issue number from #N or a trailing number, ignoring leading zeros", () => {
 		const hs = [hit({ url: "1", issueNumber: "1" }), hit({ url: "12", issueNumber: "012" })];
 		expect(ids(rank(hs, "Batman #12"))).toEqual(["12", "1"]);
@@ -89,6 +94,25 @@ describe("sameHit and mergeHits", () => {
 	it("does not merge when the publisher is missing, and never mixes kinds", () => {
 		expect(sameHit({ ...cv, publisher: undefined }, gcd)).toBe("suggest");
 		expect(sameHit(cv, { ...gcd, kind: "series" })).toBe("none");
+	});
+
+	it("does not merge two same-source records that share name, publisher and year", () => {
+		const v = (id: number): Hit => hit({ kind: "series", ids: { comicvine: id }, title: "Batman", publisher: "DC", year: 2011 });
+		expect(sameHit(v(1), v(2))).toBe("none");
+		expect(mergeHits([v(1), v(2)])).toHaveLength(2);
+	});
+
+	it("does not merge different CJK titles with the same publisher and year", () => {
+		const a = hit({ kind: "series", title: "進撃の巨人", publisher: "Kodansha", year: 2010 });
+		const b = hit({ kind: "series", source: "gcd", ids: { gcd: 2 }, title: "ベルセルク", publisher: "Kodansha", year: 2010 });
+		expect(sameHit(a, b)).toBe("none");
+	});
+
+	it("does not merge two number-less issues or empty titles", () => {
+		const a = hit({ publisher: "DC", year: 2012 });
+		expect(sameHit(a, { ...a, source: "gcd", ids: { gcd: 2 } })).toBe("none");
+		const blank = { ...a, title: "!!", issueNumber: "1" };
+		expect(sameHit(blank, { ...blank, source: "gcd", ids: { gcd: 2 } })).toBe("none");
 	});
 
 	it("leaves unrelated hits alone", () => {
