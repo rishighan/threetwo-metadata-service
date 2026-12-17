@@ -123,6 +123,34 @@ describe("Test 'comicvine' service settings integration", () => {
 			expect(res.result[1].variants).toEqual([]);
 		});
 	});
+	describe("comicvine.getIssuesForVolume", () => {
+		const page = { data: { number_of_total_results: 250, results: [{ id: 1, cover_date: "2012-03-01" }] } };
+
+		it("returns the first 100 issues as an array without an offset", async () => {
+			mockedAxios.get.mockResolvedValue(page as any);
+			const res: any = await broker.call("comicvine.getIssuesForVolume", { volumeId: 4050 });
+			expect(res).toEqual([{ id: 1, cover_date: "2012-03-01", year: 2012, description: "", image: {} }]);
+			expect((mockedAxios.get.mock.calls[0][1] as any).params).toMatchObject({ filter: "volume:4050", limit: 100, offset: 0 });
+		});
+
+		it("with an offset, reads that page and returns the total", async () => {
+			mockedAxios.get.mockResolvedValue(page as any);
+			const res: any = await broker.call("comicvine.getIssuesForVolume", { volumeId: 4050, offset: 200 });
+			expect(res).toMatchObject({ total: 250, issues: [{ id: 1, year: 2012 }] });
+			expect((mockedAxios.get.mock.calls[0][1] as any).params.offset).toBe(200);
+		});
+
+		it("a failure never carries the key", async () => {
+			getMock.mockResolvedValue("CV_PAGE_KEY");
+			const err = Object.assign(new Error("Request failed with status code 401"), {
+				config: { url: "https://comicvine.gamespot.com/api/issues/?api_key=CV_PAGE_KEY" },
+			});
+			mockedAxios.get.mockRejectedValue(err);
+			const thrown: any = await broker.call("comicvine.getIssuesForVolume", { volumeId: 1, offset: 0 }).catch((e) => e);
+			expect(JSON.stringify({ ...thrown, message: thrown.message, data: thrown.data })).not.toContain("CV_PAGE_KEY");
+		});
+	});
+
 	describe("error logs never carry the api key", () => {
 		const KEY = "CV_SECRET_KEY";
 		const axiosErr = () =>

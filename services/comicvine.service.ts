@@ -706,8 +706,9 @@ export default class ComicVineService extends Service {
 
 				getIssuesForVolume: {
 					rest: "POST /getIssuesForVolume",
-					async handler(ctx: Context<{ volumeId: number }>) {
-						const { volumeId } = ctx.params;
+					// Up to 100 issues as an array. With `offset` (a paged caller): { issues, total } from that offset.
+					async handler(ctx: Context<{ volumeId: number; offset?: number }>) {
+						const { volumeId, offset } = ctx.params;
 						const issuesUrl = `${CV_BASE_URL}issues/?api_key=${(await (this as any).cfg.get("sources.comicvine.apiKey"))}`;
 						try {
 							const response = await axios.get(issuesUrl, {
@@ -719,6 +720,7 @@ export default class ComicVineService extends Service {
 									// eslint-disable-next-line camelcase
 									field_list: "id,name,image,issue_number,cover_date,description",
 									limit: 100,
+									offset: offset ?? 0,
 								},
 								headers: {
 									"Accept": "application/json",
@@ -740,7 +742,9 @@ export default class ComicVineService extends Service {
 									};
 								});
 
-							return issuesWithDescriptionImageAndYear;
+							return offset === undefined
+								? issuesWithDescriptionImageAndYear
+								: { issues: issuesWithDescriptionImageAndYear, total: response.data.number_of_total_results };
 						} catch (err: unknown) {
 							const error = err as any;
 							this.logger.error(
