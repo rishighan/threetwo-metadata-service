@@ -1,0 +1,72 @@
+"use strict";
+
+import { Context, Service, ServiceBroker } from "moleculer";
+import SettingsMixin from "../mixins/settings.mixin";
+import { Hit, Kind, KINDS, Source, SOURCES, fanOut, mergeHits, parseQuery, rank } from "../utils/search.utils";
+import { normaliseComicVine, normaliseGcdSeries, normaliseMetronSeries } from "../utils/search.normalise";
+
+interface QueryParams { q: string; kind: Kind; sources?: Source[]; limit: number; offset: number }
+interface SourceRequest { q: string; title: string; kind: Kind; limit: number; page: number }
+type Adapter = (ctx: Context, cfg: { get(key: string): Promise<unknown> }, r: SourceRequest) => Promise<Hit[]>;
+
+const CV_FIELDS = "id,name,resource_type,issue_number,cover_date,start_year,publisher,image,volume,site_detail_url";
+const CV_RESOURCES: Record<Kind, string> = { issue: "issue", trade: "issue", series: "volume", all: "issue,volume" };
+const seriesOnly = (k: Kind) => k === "series" || k === "all";
+const unconfigured = () => Object.assign(new Error("not configured"), { code: "SOURCE_UNCONFIGURED" });
+
+/** One adapter per source: call the existing action over the broker, normalise its response. */
+const ADAPTERS: Record<Source, Adapter> = {
+	comicvine: async (ctx, cfg, r) => {
+		if (!(await cfg.get("sources.comicvine.apiKey"))) throw unconfigured();
+		const data: any = await ctx.call("comicvine.search", {
+			query: r.q, resources: CV_RESOURCES[r.kind], format: "json", field_list: CV_FIELDS, limit: r.limit, page: r.page,
+		});
+		if (data?.status_code !== 1) throw new Error(`ComicVine status_code ${data?.status_code}`);
+		return normaliseComicVine(data);
+	},
+	// Metron and GCD only search series by name.
+	metron: async (ctx, _cfg, r) => seriesOnly(r.kind)
+		? normaliseMetronSeries(await ctx.call("v1.metron.searchSeries", { name: r.title, page: r.page })).slice(0, r.limit)
+		: [],
+	gcd: async (ctx, _cfg, r) => seriesOnly(r.kind)
+		? normaliseGcdSeries(await ctx.call("v1.gcd.searchSeries", { name: r.title, page: r.page, limit: r.limit }))
+		: [],
+};
+
+/**
+ * search.query: stateless fan-out over the metadata sources. Broker-only (core calls it);
+ * not on the /api gateway whitelist.
+ */
+export default class SearchService extends Service<{ sourceTimeoutMs: number }> {
+	public constructor(public broker: ServiceBroker) {
+		super(broker);
+		this.parseServiceSchema({
+			name: "search",
+			mixins: [SettingsMixin],
+			settings: { sourceTimeoutMs: 8000 },
+			actions: {
+				query: {
+					visibility: "public",
+					params: {
+						q: { type: "string", trim: true, min: 1, max: 200 },
+						kind: { type: "enum", values: [...KINDS], optional: true, default: "all" },
+						sources: { type: "array", optional: true, min: 1, items: { type: "enum", values: [...SOURCES] } },
+						limit: { type: "number", integer: true, min: 1, max: 50, optional: true, default: 20, convert: true },
+						offset: { type: "number", integer: true, min: 0, max: 500, optional: true, default: 0, convert: true },
+					},
+					handler: async (ctx: Context<QueryParams>) => {
+						const { q, kind, limit, offset } = ctx.params;
+						const sources = [...new Set(ctx.params.sources ?? SOURCES)];
+						// limit and page apply per source
+						const r: SourceRequest = { q, title: parseQuery(q).title || q, kind, limit, page: Math.floor(offset / limit) + 1 };
+						const run: Partial<Record<Source, () => Promise<Hit[]>>> = {};
+						for (const s of sources) run[s] = () => ADAPTERS[s](ctx, (this as any).cfg, r);
+						const { hits, status } = await fanOut(run, this.settings.sourceTimeoutMs);
+						const wanted = hits.filter((h) => kind === "all" || h.format === kind);
+						return { hits: rank(mergeHits(wanted), q), status };
+					},
+				},
+			},
+		});
+	}
+}
